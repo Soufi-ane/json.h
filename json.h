@@ -7,6 +7,7 @@
 #include <string.h>
 
 typedef struct {
+  const char *file_path;
   char *start;
   char *current;
   int line, col;
@@ -152,7 +153,9 @@ Token make_token(Lexer *lexer, TokenType type, int len){
 }
 
 void error(Lexer *lexer, const char *msg){
-  fprintf(stderr, "Error at %d:%d: %s\n", lexer->line, lexer->col, msg);
+  fprintf(
+    stderr, "JSON Error :\n  %s:%d:%d: %s\n",
+    lexer->file_path, lexer->line, lexer->col, msg);
   lexer->had_error = true;
 }
 
@@ -329,6 +332,7 @@ bool string(Lexer *lexer, Token *token){
     char curr = lexer->current[0];
     char prev = lexer->current[-1];
     char next = lexer->current[1];
+    if(curr == '\n') break;
     if(curr == '"' && prev != '\\') break;
     if(curr == '\\' && prev != curr) {
       if(next == 'u'){
@@ -343,6 +347,7 @@ bool string(Lexer *lexer, Token *token){
         return false;
       }
     }
+    if(is_at_end(lexer)) break;
     advance(lexer);
   } 
   consume(lexer, '"', "Unterminated string.");
@@ -428,7 +433,7 @@ void scan_tokens(Lexer *lexer, const char *src, Tokens *tokens){
       case ',': emit_token(TOKEN_COMMA, 1); break;
       default : 
         emit_token(TOKEN_UNKNOWN, 0);
-        error(lexer, "Invalid json.");
+        error(lexer, "Error.");
         return;
     }
     advance(lexer);
@@ -439,6 +444,7 @@ JSON *parse_json_file(const char *file_path){
   char *src = read_entire_file(file_path);
   if(!src) exit(1);
   Lexer lexer = {
+    .file_path = file_path,
     .start = src,
     .current = src,
     .line = 1, .col = 1,
