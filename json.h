@@ -226,6 +226,10 @@ bool is_valid_hex(char *opt_hex){
   return true;
 }
 
+bool check(Lexer *lexer, char c){
+  return *lexer->current == c;
+}
+
 bool match(Lexer *lexer, char c){
   if(*lexer->current == c){
     advance(lexer);
@@ -327,6 +331,18 @@ void consume(Lexer *lexer, char c, const char *err){
   }
 }
 
+bool consume_word(Lexer *lexer, const char *word, const char *err){
+  int len = strlen(word);
+  for(int i = 0; i < len; i++){
+    if(lexer->current[i] != word[i]){
+      error(lexer, err);
+      return false;
+    }
+  }
+  lexer->current += len;
+  return true;
+}
+
 bool string(Lexer *lexer, Token *token){
   for(;;){
     char curr = lexer->current[0];
@@ -403,24 +419,25 @@ void scan_tokens(Lexer *lexer, const char *src, Tokens *tokens){
     lexer->start = lexer->current;
   }
   for(;;){
+    skip_white_space(lexer);
     if(is_at_end(lexer)) {
       emit_token(TOKEN_EOF, 0);
-      break;
+      return;
     } 
     Token token;
-    skip_white_space(lexer);
+    bool is_valid;
     lexer->start = lexer->current;
     char c = *lexer->current;
     if(c == '-' || is_digit(c)){
-     bool is_valid = number(lexer, &token);
-     if(!is_valid) break;
+     is_valid = number(lexer, &token);
+     if(!is_valid) return;
      tokens_append(tokens, token);
      continue;
     }
     if(match(lexer, '"')){
      lexer->start = lexer->current;
-     bool is_valid = string(lexer, &token);
-     if(!is_valid) break;
+     is_valid = string(lexer, &token);
+     if(!is_valid) return;
      tokens_append(tokens, token);
      continue;
     }
@@ -431,9 +448,24 @@ void scan_tokens(Lexer *lexer, const char *src, Tokens *tokens){
       case ']': emit_token(TOKEN_RIGHT_BRACKET, 1); break;
       case ':': emit_token(TOKEN_COLON, 1); break;
       case ',': emit_token(TOKEN_COMMA, 1); break;
+      case 't':
+        is_valid = consume_word(lexer, "true", "Invalid json value.");
+        if(!is_valid) return;
+        emit_token(TOKEN_BOOLEAN, 4);
+        break;
+      case 'f':
+        is_valid = consume_word(lexer, "false", "Invalid json value.");
+        if(!is_valid) return;
+        emit_token(TOKEN_BOOLEAN, 5);
+        break;
+      case 'n':
+        is_valid = consume_word(lexer, "null", "Invalid json value.");
+        if(!is_valid) return;
+        emit_token(TOKEN_NULL, 4);
+        break;
       default : 
         emit_token(TOKEN_UNKNOWN, 0);
-        error(lexer, "Error.");
+        error(lexer, "Invalid json.");
         return;
     }
     advance(lexer);
