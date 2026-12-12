@@ -1,31 +1,112 @@
 #ifndef JSON_H
 #define JSON_H
 
-#include <stdlib.h>
 #include <stdbool.h>
-#include <stdint.h>
-#include <string.h>
+
+/*
+ * Public API
+ ====================================================================== */ 
 
 typedef struct Object Object;
 
+typedef struct {
+  bool spaces_for_tabs;
+  int tab_size;
+} Format;
+
+/* Json file to Object tree */
 Object *parse_json_file(const char *file_path);
 
+/*
+ * Object tree to json null terminated char array
+ * Optional 'format' argument, use NULL if no you don't want formating.
+ * Optional 'length' argument, pointer to store the length of the output. 
+ */
+char *object_to_json_string(Object *obj, Format *format, int *length);
+
+/*
+ * Write directly to a file.
+ * Returns true on success. 
+ */
+bool write_json_object_file(Object *obj, const char *file_path, Format *format);
 
 
-
-
+/* ==================================================================== */ 
 
 
 #ifdef JSON_IMPLEMENTATION
 
-#define da_append(arr, i)                                                       \
-  do {                                                                          \
-    if((arr)->count >= (arr)->cap) {                                            \
-      (arr)->cap *= 2;                                                          \
-      (arr)->data = realloc((arr)->data, (arr)->cap * sizeof(*(arr)->data));    \
-    }                                                                           \
-    (arr)->data[(arr)->count++] = (i);                                          \
+/*
+ * Implementation
+ ====================================================================== */ 
+
+typedef enum {
+  OBJECT_KV_LIST,
+  OBJECT_STRING,
+  OBJECT_NUMBER,
+  OBJECT_BOOLEAN,
+  OBJECT_NULL,
+  OBJECT_ARRAY,
+} ObjectType;
+
+typedef struct {
+  Object *data;
+  int cap;
+  int count;
+} ObjectArray;
+
+typedef struct {
+  char *data;
+  int cap;
+  int count;
+} String;
+
+typedef struct {
+  String *key;
+  Object *value;
+} KeyValue;
+
+typedef struct {
+  KeyValue *data;
+  int cap;
+  int count;
+} KeyValueList;
+
+struct Object {
+  ObjectType type;
+  union {
+    KeyValueList *kv_list;
+    ObjectArray *array;
+    String *string;
+    double number;
+    bool boolean;
+  };
+};
+
+#define da_append(arr, i)                                                    \
+  do {                                                                       \
+    if((arr)->count >= (arr)->cap) {                                         \
+      (arr)->cap *= 2;                                                       \
+      (arr)->data = realloc((arr)->data, (arr)->cap * sizeof(*(arr)->data)); \
+    }                                                                        \
+    (arr)->data[(arr)->count++] = (i);                                       \
   }while(0)
+
+#define string_add_text(str, src, length)                            \
+  do {                                                               \
+    if((str)->count + (length) > (str)->cap) {                       \
+      (str)->cap += (length);                                        \
+      (str)->cap *= 2;                                               \
+      (str)->data = realloc((str)->data, (str)->cap * sizeof(char)); \
+    }                                                                \
+    memcpy(&(str)->data[(str)->count], src, (length));               \
+    (str)->count += length;                                          \
+  }while(0)
+
+
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
 
 typedef enum {
   TOKEN_KEYWORD,
@@ -66,48 +147,6 @@ typedef struct {
   bool had_error;
 } Json;
 
-typedef struct {
-  char *data;
-  int len;
-} String;
-
-typedef enum {
-  OBJECT_KV_LIST,
-  OBJECT_STRING,
-  OBJECT_NUMBER,
-  OBJECT_BOOLEAN,
-  OBJECT_NULL,
-  OBJECT_ARRAY,
-} ObjectType;
-
-typedef struct {
-  Object *data;
-  int cap;
-  int count;
-} ObjectArray;
-
-typedef struct {
-  String *key;
-  Object *value;
-} KeyValue;
-
-typedef struct {
-  KeyValue *data;
-  int cap;
-  int count;
-} KeyValueList;
-
-struct Object {
-  ObjectType type;
-  union {
-    KeyValueList *kv_list;
-    ObjectArray *array;
-    String *string;
-    double number;
-    bool boolean;
-  };
-};
-
 Object *new_object(ObjectType type){
   Object *obj = malloc(sizeof(Object));
   obj->type = type;
@@ -141,7 +180,7 @@ Object *number_object(double number){
 
 Object *boolean_object(int len){
   Object *obj = new_object(OBJECT_BOOLEAN);
-  obj->boolean = len == 4; // "true" => 4 / "false" => 5, Albert Einstein.
+  obj->boolean = len == 4; /*  "true" => 4 / "false" => 5, Albert Einstein.  */
   return obj;
 }
 
@@ -158,12 +197,6 @@ Object *kv_list_object(KeyValueList *list){
   obj->kv_list = list;
   return obj;
 }
-
-/* Object *object_object(Object *object){
-  Object *obj = new_object(OBJECT_OBJECT);
-  obj->object = object;
-  return obj;
-} */
 
 char *read_entire_file(const char *file_path){
   FILE *file = fopen(file_path, "rb");
@@ -242,12 +275,19 @@ void init_tokens(Tokens *tokens){
   tokens->count = 0;
 }
 
-String *to_string(char *src, int len){
+String *new_string(int cap) {
   String *str = malloc(sizeof(String));
-  str->data = malloc(sizeof(char) * (len + 1));
+  str->data = malloc(sizeof(char) * cap);
+  str->cap = cap;
+  str->count = 0;
+  return str;
+}
+
+String *to_string(char *src, int len){
+  String *str = new_string(len + 1);
   memcpy(str->data, src, (size_t)len);
   str->data[len] = 0;
-  str->len = len;
+  str->count = len;
 }
 
 void tokens_append(Tokens *tokens, Token item){
@@ -369,6 +409,33 @@ bool match(Json *json, char c){
     return true;
   }
   return false;
+}
+
+char *escape_string(char *str, int len){
+  String *out = new_string(len);
+  for(int i = 0; i < len; i++){
+    char curr = str[i];
+    switch(curr){
+      case '"':
+        string_add_text(out, "\\\"", 2); break;
+      case '\n':
+        string_add_text(out, "\\n", 2); break;
+      case '\\':
+        string_add_text(out, "\\\\", 2); break;
+      case '\b': 
+        string_add_text(out, "\\b", 2); break;
+      case '\f': 
+        string_add_text(out, "\\f", 2); break;
+      case '\r':
+        string_add_text(out, "\\r", 2); break;
+      case '\t':
+        string_add_text(out, "\\t", 2); break;
+      default :
+        da_append(out, curr);
+    }
+  }
+  out->data[out->count] = 0;
+  return out->data;
 }
 
 char *resolve_json_string(Json *json, char *str, int len, int *out_len){
@@ -663,7 +730,6 @@ Object *json_object(Json *json){
       }
 
       kv.value = json_object(json);
-
       da_append(list, kv);
 
       if(check_token(json, TOKEN_RIGHT_BRACE)) break;
@@ -672,6 +738,7 @@ Object *json_object(Json *json){
 
     }while(check_token(json, TOKEN_COMMA));
     return kv_list_object(list);
+
   }
 
   switch(next(json)->type){
@@ -725,19 +792,94 @@ Object *json_object(Json *json){
       return object_array_object(arr);
       break;
 
-    /* case TOKEN_COLON :
-      if(previous->type != TOKEN_STRING){
-        error(json, "Expected key string.");
-        return obj;
-      }
-      if(next(json)->type == TOKEN_LEFT_BRACE){} */
-
     default: return NULL;
   }
-  // token_advance(json);
-  // }
   
   return NULL;
+}
+
+void sprint_pad(String *str, int pad, Format *format){
+  if(format == NULL){
+    format = &(Format){
+      .spaces_for_tabs = true,
+      .tab_size = 4
+    };
+  }
+  for(int i = 0; i < pad; i++){
+    if(format->spaces_for_tabs){
+      for(int j = 0; j < format->tab_size; j++){
+        string_add_text(str, " ", 1);
+      }
+    }else {
+      string_add_text(str, "\t", 1);
+    }
+  }
+}
+
+void sprint_object(Object *obj, String *str, int pad, Format *format){
+  if(!obj) return;
+
+  switch(obj->type) {
+    case OBJECT_NULL : 
+      string_add_text(str, "null", 4); break;
+
+    case OBJECT_NUMBER : 
+      char buff[10];
+      int written = snprintf(buff, sizeof(buff), "%.1E", obj->number);
+      string_add_text(str, buff, written);
+      break;
+
+    case OBJECT_BOOLEAN : 
+      string_add_text(str, obj->boolean ? "true" : "false", obj->boolean ? 4 : 5);
+      break;
+
+    case OBJECT_STRING : 
+      char *escaped = escape_string(obj->string->data, obj->string->count);
+      string_add_text(str, "\"", 1);
+      string_add_text(str, escaped, strlen(escaped));
+      string_add_text(str, "\"", 1);
+      break;
+
+    case OBJECT_KV_LIST : 
+      KeyValueList *list = obj->kv_list;
+      string_add_text(str, "{", 1);
+      if(list) {
+        pad++;
+        string_add_text(str, "\n", 1);
+        for(int i = 0; i < list->count; i++){
+          KeyValue kv = list->data[i];
+          sprint_pad(str, pad, format);
+          string_add_text(str, "\"", 1);
+          string_add_text(str, kv.key->data, kv.key->count);
+          string_add_text(str, "\": ", 3);
+          sprint_object(kv.value, str, pad, format);
+          if(i < list->count - 1) string_add_text(str, ",\n", 2);
+        }
+        pad--;
+        string_add_text(str, "\n", 1);
+        sprint_pad(str, pad, format);
+      }
+      string_add_text(str, "}", 1);
+      break;
+
+    case OBJECT_ARRAY :
+      string_add_text(str, "[", 1);
+      if(obj->array->count) {
+        string_add_text(str, "\n", 1);
+        pad++;
+        for(int i = 0; i < obj->array->count; i++){
+          Object o = obj->array->data[i];
+          sprint_pad(str, pad, format);
+          sprint_object(&o, str, pad, format);
+          if(i < obj->array->count - 1) string_add_text(str, ",", 1);
+          string_add_text(str, "\n", 1);
+        }
+        pad--;
+        sprint_pad(str, pad, format);
+      }
+      string_add_text(str, "]", 1);
+    break;
+  }
 }
 
 Object *parse_json_file(const char *file_path){
@@ -759,15 +901,60 @@ Object *parse_json_file(const char *file_path){
   if(json.had_error) exit(1);
 
   Object *obj = json_object(&json);
+
 #ifdef DEBUG_TOKENS
-  for(int i = 0; i < tokens.count; i++){
-    TokenType type = tokens.data[i].type;
-    if(type != TOKEN_UNKNOWN && type != TOKEN_EOF)
-    printf("TOKEN \"%.*s\", type : %d\n", tokens.data[i].length, tokens.data[i].start, type);
+
+  for(int i = 0; i < json.tokens.count; i++){
+    TokenType type = json.tokens.data[i].type;
+    printf(
+      "TOKEN \"%.*s\", type : %d\n", 
+      json.tokens.data[i].length, json.tokens.data[i].start, type
+    );
   }
-#endif
+
+#endif /* DEBUG_TOKENS */
+
+#ifdef DEBUG_OBJECT
+
+  int length = 0;
+  char *out = object_to_json_string(obj, NULL, &length);
+  printf("%s\n", out);
+
+#endif /* DEBUG_OBJECT */
+
 }
 
-#endif
+char *object_to_json_string(Object *obj, Format *format, int *length){
+  String *str = new_string(256);
+  sprint_object(obj, str, 0, format);
+  str->data[str->count] = 0;
+  if(length != NULL) *length = str->count;
+  return str->data;
+}
 
-#endif
+bool write_json_object_file(Object *obj, const char *file_path, Format *format){
+  FILE *file = fopen(file_path, "wb");
+  if(!file){
+    fprintf(stderr, "Coudn't open file '%s'\n", file_path);
+    return false;
+  }
+
+  int length = 0;
+  char *data = object_to_json_string(obj, format, &length);
+
+  size_t written = fwrite(data, sizeof(char), length, file);
+
+  if(written != length) {
+    fprintf(stderr, "Failed to write to file '%s'\n", file_path);
+    return false;
+  }
+
+  fclose(file);
+  return true;
+}
+
+/* ==================================================================== */ 
+
+#endif /* JSON_IMPLEMENTATION */
+
+#endif /* JSON_H */
