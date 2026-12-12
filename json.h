@@ -6,13 +6,26 @@
 #include <stdint.h>
 #include <string.h>
 
-typedef struct {
-  const char *file_path;
-  char *start;
-  char *current;
-  int line, col;
-  bool had_error;
-} Lexer;
+typedef struct Object Object;
+
+Object *parse_json_file(const char *file_path);
+
+
+
+
+
+
+
+#ifdef JSON_IMPLEMENTATION
+
+#define da_append(arr, i)                                                       \
+  do {                                                                          \
+    if((arr)->count >= (arr)->cap) {                                            \
+      (arr)->cap *= 2;                                                          \
+      (arr)->data = realloc((arr)->data, (arr)->cap * sizeof(*(arr)->data));    \
+    }                                                                           \
+    (arr)->data[(arr)->count++] = (i);                                          \
+  }while(0)
 
 typedef enum {
   TOKEN_KEYWORD,
@@ -43,11 +56,114 @@ typedef struct {
   int count;
 } Tokens;
 
-typedef struct {} JSON;
+typedef struct {
+  const char *file_path;
+  char *start;
+  char *current;
+  Tokens tokens;
+  Token *current_token;
+  int line, col;
+  bool had_error;
+} Json;
 
-JSON *parse_json_file(const char *file_path);
+typedef struct {
+  char *data;
+  int len;
+} String;
 
-#ifdef JSON_IMPLEMENTATION
+typedef enum {
+  OBJECT_KV_LIST,
+  OBJECT_STRING,
+  OBJECT_NUMBER,
+  OBJECT_BOOLEAN,
+  OBJECT_NULL,
+  OBJECT_ARRAY,
+} ObjectType;
+
+typedef struct {
+  Object *data;
+  int cap;
+  int count;
+} ObjectArray;
+
+typedef struct {
+  String *key;
+  Object *value;
+} KeyValue;
+
+typedef struct {
+  KeyValue *data;
+  int cap;
+  int count;
+} KeyValueList;
+
+struct Object {
+  ObjectType type;
+  union {
+    KeyValueList *kv_list;
+    ObjectArray *array;
+    String *string;
+    double number;
+    bool boolean;
+  };
+};
+
+Object *new_object(ObjectType type){
+  Object *obj = malloc(sizeof(Object));
+  obj->type = type;
+  return obj;
+}
+
+ObjectArray *new_object_array(int cap){
+  ObjectArray *arr = malloc(sizeof(ObjectArray));
+  arr->data = malloc(sizeof(Object) * cap);
+  arr->cap = cap;
+  arr->count = 0;
+}
+
+Object *object_array_object(ObjectArray *arr){
+  Object *obj = new_object(OBJECT_ARRAY);
+  obj->array = arr;
+  return obj;
+}
+
+Object *string_object(String *str){
+  Object *obj = new_object(OBJECT_STRING);
+  obj->string = str;
+  return obj;
+}
+
+Object *number_object(double number){
+  Object *obj = new_object(OBJECT_NUMBER);
+  obj->number = number;
+  return obj;
+}
+
+Object *boolean_object(int len){
+  Object *obj = new_object(OBJECT_BOOLEAN);
+  obj->boolean = len == 4; // "true" => 4 / "false" => 5, Albert Einstein.
+  return obj;
+}
+
+KeyValueList *new_kv_list(size_t cap){
+  KeyValueList *list = malloc(sizeof(KeyValueList));
+  list->data = malloc(sizeof(KeyValue) * cap);
+  list->count = 0;
+  list->cap = cap;
+  return list;
+}
+
+Object *kv_list_object(KeyValueList *list){
+  Object *obj = new_object(OBJECT_KV_LIST);
+  obj->kv_list = list;
+  return obj;
+}
+
+/* Object *object_object(Object *object){
+  Object *obj = new_object(OBJECT_OBJECT);
+  obj->object = object;
+  return obj;
+} */
 
 char *read_entire_file(const char *file_path){
   FILE *file = fopen(file_path, "rb");
@@ -86,34 +202,34 @@ char *read_entire_file(const char *file_path){
   return buffer;
 }
 
-bool is_at_end(Lexer *lexer){
-  return lexer->current[1] == 0;
+bool is_at_end(Json *json){
+  return json->current[1] == 0;
 }
 
-char *peek(Lexer *lexer){
-  if(!is_at_end(lexer)) return &lexer->current[1];
+char *peek(Json *json){
+  if(!is_at_end(json)) return &json->current[1];
 }
 
-void advance(Lexer *lexer){
-  if(!is_at_end(lexer)) {
-    lexer->current++;
-    lexer->col++;
+void advance(Json *json){
+  if(!is_at_end(json)) {
+    json->current++;
+    json->col++;
   }
 }
 
-void skip_white_space(Lexer *lexer){
+void skip_white_space(Json *json){
   for(;;){
-    if(is_at_end(lexer)) break;
-    switch(*lexer->current){
+    if(is_at_end(json)) break;
+    switch(*json->current){
       case ' ':
       case '\r':
       case '\t':
-        advance(lexer);
+        advance(json);
         break;
       case '\n':
-        lexer->line++;
-        lexer->col = 1;
-        advance(lexer);
+        json->line++;
+        json->col = 1;
+        advance(json);
         break;
       default: return;
     }
@@ -124,6 +240,14 @@ void init_tokens(Tokens *tokens){
   tokens->data = NULL;
   tokens->cap = 0;
   tokens->count = 0;
+}
+
+String *to_string(char *src, int len){
+  String *str = malloc(sizeof(String));
+  str->data = malloc(sizeof(char) * (len + 1));
+  memcpy(str->data, src, (size_t)len);
+  str->data[len] = 0;
+  str->len = len;
 }
 
 void tokens_append(Tokens *tokens, Token item){
@@ -141,22 +265,31 @@ void tokens_append(Tokens *tokens, Token item){
   tokens->data[tokens->count++] = item;
 }
 
-Token make_token(Lexer *lexer, TokenType type, int len){
+Token *make_string_token(char *start, int len, int line, int col){
+  Token *token = malloc(sizeof(Token));
+  token->type = TOKEN_STRING;
+  token->start = to_string(start, len)->data;
+  token->length = len;
+  token->line = line;
+  token->col = col;
+}
+
+Token make_token(Json *json, TokenType type, int len){
   Token token = {
     .type = type,
-    .start = lexer->start,
+    .start = json->start,
     .length = len > 0 ? len : 1,
-    .line = lexer->line,
-    .col = lexer->col
+    .line = json->line,
+    .col = json->col
   };
   return token;
 }
 
-void error(Lexer *lexer, const char *msg){
+void error(Json *json, const char *msg){
   fprintf(
     stderr, "JSON Error :\n  %s:%d:%d: %s\n",
-    lexer->file_path, lexer->line, lexer->col, msg);
-  lexer->had_error = true;
+    json->file_path, json->line, json->col, msg);
+  json->had_error = true;
 }
 
 bool is_escape_code(char c){
@@ -226,19 +359,19 @@ bool is_valid_hex(char *opt_hex){
   return true;
 }
 
-bool check(Lexer *lexer, char c){
-  return *lexer->current == c;
+bool check(Json *json, char c){
+  return *json->current == c;
 }
 
-bool match(Lexer *lexer, char c){
-  if(*lexer->current == c){
-    advance(lexer);
+bool match(Json *json, char c){
+  if(*json->current == c){
+    advance(json);
     return true;
   }
   return false;
 }
 
-char *resolve_json_string(Lexer *lexer, char *str, int len, int *out_len){
+char *resolve_json_string(Json *json, char *str, int len, int *out_len){
   char *result = malloc(sizeof(char) * len + 1);
   int result_index = 0;
   for(int i = 0; i < len; i++){
@@ -275,7 +408,7 @@ char *resolve_json_string(Lexer *lexer, char *str, int len, int *out_len){
         case 'u' : {
           int consumed = 1;
           if(i >= len - 5){
-            error(lexer, "Invalid Unicode.");
+            error(json, "Invalid Unicode.");
             return NULL;
           }
           char *utf8;
@@ -288,7 +421,7 @@ char *resolve_json_string(Lexer *lexer, char *str, int len, int *out_len){
               i >= len - (consumed + 6) || 
               strncmp(&str[i + 6], "\\u", 2)
             ){
-              error(lexer, "Invalid Unicode.");
+              error(json, "Invalid Unicode.");
               return NULL;
             }
             consumed += 6;
@@ -298,7 +431,7 @@ char *resolve_json_string(Lexer *lexer, char *str, int len, int *out_len){
             val = hex_str_to_uint32_t(hex, &count);
             uint32_t val2 = hex_str_to_uint32_t(&str[i + 8], &count);
             if(!is_surrogate(val2) || is_high_surrogate(val2)){
-              error(lexer, "Invalid Unicode.");
+              error(json, "Invalid Unicode.");
               return NULL;
             }
             val2 -= 0xDC00;
@@ -325,120 +458,118 @@ char *resolve_json_string(Lexer *lexer, char *str, int len, int *out_len){
   return result;
 }
 
-void consume(Lexer *lexer, char c, const char *err){
-  if(!match(lexer, c)){
-    error(lexer, err);
+void consume(Json *json, char c, const char *err){
+  if(!match(json, c)){
+    error(json, err);
   }
 }
 
-bool consume_word(Lexer *lexer, const char *word, const char *err){
+bool consume_word(Json *json, const char *word, const char *err){
   int len = strlen(word);
   for(int i = 0; i < len; i++){
-    if(lexer->current[i] != word[i]){
-      error(lexer, err);
+    if(json->current[i] != word[i]){
+      error(json, err);
       return false;
     }
   }
-  lexer->current += len;
+  json->current += len - 1;
   return true;
 }
 
-bool string(Lexer *lexer, Token *token){
+Token *string(Json *json){
   for(;;){
-    char curr = lexer->current[0];
-    char prev = lexer->current[-1];
-    char next = lexer->current[1];
+    char curr = json->current[0];
+    char prev = json->current[-1];
+    char next = json->current[1];
     if(curr == '\n') break;
     if(curr == '"' && prev != '\\') break;
     if(curr == '\\' && prev != curr) {
       if(next == 'u'){
-        if(!is_valid_hex(&lexer->current[2])){
-          error(lexer, "Invalid Unicode.");
-          return false;
+        if(!is_valid_hex(&json->current[2])){
+          error(json, "Invalid Unicode.");
+          return NULL;
         }
-        else lexer->current += 5;
+        else json->current += 5;
       }
       else if(!is_escape_code(next)){
-        error(lexer, "Unrecognized escpae sequence.");
-        return false;
+        error(json, "Unrecognized escpae sequence.");
+        return NULL;
       }
     }
-    if(is_at_end(lexer)) break;
-    advance(lexer);
+    if(is_at_end(json)) break;
+    advance(json);
   } 
-  consume(lexer, '"', "Unterminated string.");
+  consume(json, '"', "Unterminated string.");
 
   int len = 0; ;
   char *result = resolve_json_string(
-    lexer, lexer->start, lexer->current - lexer->start -1, &len
+    json, json->start, json->current - json->start -1, &len
   );
 
-  *token = make_token(lexer, TOKEN_STRING, len);
-  token-> start = result;
-
-  return true;
+  Token *token = make_string_token(result, len, json->line, json->col);
+  return token;;
 }
 
 bool is_digit(char c){ return c >= '0' && c <= '9'; }
 
-bool number(Lexer *lexer, Token *token){
-  while(!is_at_end(lexer) && is_digit(lexer->current[1])){
-    advance(lexer);
+bool number(Json *json, Token *token){
+  while(!is_at_end(json) && is_digit(json->current[1])){
+    advance(json);
   }
-  if(lexer->current[1] == '.'){
-    advance(lexer);
-    while(!is_at_end(lexer) && is_digit(lexer->current[1])){
-      advance(lexer);
+  if(json->current[1] == '.'){
+    advance(json);
+    while(!is_at_end(json) && is_digit(json->current[1])){
+      advance(json);
     }
   }
-  if(lexer->current[1] == 'e' || lexer->current[1] == 'E'){
-    advance(lexer);
-    if(lexer->current[1] != '+' && lexer->current[1] != '-'){
-      error(lexer, "Expected exponent sign (+/-).");
+  if(json->current[1] == 'e' || json->current[1] == 'E'){
+    advance(json);
+    if(json->current[1] != '+' && json->current[1] != '-'){
+      error(json, "Expected exponent sign (+/-).");
       return false;
     }
-    advance(lexer);
-    if(!is_digit(lexer->current[1])){
-      error(lexer, "Expected exponent.");
+    advance(json);
+    if(!is_digit(json->current[1])){
+      error(json, "Expected exponent.");
       return false;
     }
-    advance(lexer);
-    while(!is_at_end(lexer) && is_digit(lexer->current[1])){
-      advance(lexer);
+    advance(json);
+    while(!is_at_end(json) && is_digit(json->current[1])){
+      advance(json);
     }
   }
-  advance(lexer);
-  int len = lexer->current - lexer->start;
-  *token = make_token(lexer, TOKEN_NUMBER, len);
+  advance(json);
+  int len = json->current - json->start;
+  *token = make_token(json, TOKEN_NUMBER, len);
   return true;
 }
 
-void scan_tokens(Lexer *lexer, const char *src, Tokens *tokens){
+void scan_tokens(Json *json){
   void emit_token(TokenType type, int len){
-    tokens_append(tokens, make_token(lexer, type, len));
-    lexer->start = lexer->current;
+    tokens_append(&json->tokens, make_token(json, type, len));
+    json->start = json->current;
   }
   for(;;){
-    skip_white_space(lexer);
-    if(is_at_end(lexer)) {
+    skip_white_space(json);
+    if(is_at_end(json)) {
       emit_token(TOKEN_EOF, 0);
       return;
     } 
     Token token;
     bool is_valid;
-    lexer->start = lexer->current;
-    char c = *lexer->current;
+    json->start = json->current;
+    char c = *json->current;
     if(c == '-' || is_digit(c)){
-     is_valid = number(lexer, &token);
+     is_valid = number(json, &token);
      if(!is_valid) return;
-     tokens_append(tokens, token);
+     tokens_append(&json->tokens, token);
      continue;
     }
-    if(match(lexer, '"')){
-     lexer->start = lexer->current;
-     is_valid = string(lexer, &token);
-     if(!is_valid) return;
-     tokens_append(tokens, token);
+    if(match(json, '"')){
+     json->start = json->current;
+     Token *str_token = string(json);
+     if(!str_token) return;
+     tokens_append(&json->tokens, *str_token);
      continue;
     }
     switch(c){
@@ -449,44 +580,185 @@ void scan_tokens(Lexer *lexer, const char *src, Tokens *tokens){
       case ':': emit_token(TOKEN_COLON, 1); break;
       case ',': emit_token(TOKEN_COMMA, 1); break;
       case 't':
-        is_valid = consume_word(lexer, "true", "Invalid json value.");
+        is_valid = consume_word(json, "true", "Invalid json value.");
         if(!is_valid) return;
         emit_token(TOKEN_BOOLEAN, 4);
         break;
       case 'f':
-        is_valid = consume_word(lexer, "false", "Invalid json value.");
+        is_valid = consume_word(json, "false", "Invalid json value.");
         if(!is_valid) return;
         emit_token(TOKEN_BOOLEAN, 5);
         break;
       case 'n':
-        is_valid = consume_word(lexer, "null", "Invalid json value.");
+        is_valid = consume_word(json, "null", "Invalid json value.");
         if(!is_valid) return;
         emit_token(TOKEN_NULL, 4);
         break;
       default : 
         emit_token(TOKEN_UNKNOWN, 0);
-        error(lexer, "Invalid json.");
+        error(json, "Invalid json.");
         return;
     }
-    advance(lexer);
+    advance(json);
   }
 }
 
-JSON *parse_json_file(const char *file_path){
+Token *next(Json *json){
+  if(json->current_token) return &json->current_token[1];
+  return json->tokens.data;
+}
+
+bool is_last_token(Json *json){
+  return next(json)->type == TOKEN_EOF; 
+}
+
+void token_advance(Json *json){
+  if(!is_last_token(json)) {
+    json->current_token = next(json);
+  } 
+}
+
+Token *previous_token(Json *json){
+  if(json->current_token != json->tokens.data){
+    return &json->current_token[-1];
+  }
+  return NULL;
+}
+
+bool consume_token(Json *json, TokenType type, const char *err){
+  if(next(json)->type == type){
+    token_advance(json);
+    return true;
+  }
+  return false;
+}
+
+bool check_token(Json *json, TokenType type){
+  return next(json)->type == type;
+}
+
+Token *current(Json *json){
+  return json->current_token;
+}
+
+Object *json_object(Json *json){
+
+  if(current(json) && current(json)->type == TOKEN_LEFT_BRACE){
+    if(next(json)->type == TOKEN_RIGHT_BRACE) return NULL;
+    KeyValueList *list = new_kv_list(2);
+    KeyValue kv = {0};
+    bool is_first_kv = true;
+    int i = 0;
+    do {
+      if(!is_first_kv) token_advance(json);
+
+      if(!consume_token(json, TOKEN_STRING, "Expected key string.")){
+        return NULL;
+      }
+        
+      kv.key = to_string(current(json)->start, current(json)->length);
+
+      if(!consume_token(json, TOKEN_COLON, "Expected ':'.")){
+        return NULL;
+      }
+
+      kv.value = json_object(json);
+
+      da_append(list, kv);
+
+      if(check_token(json, TOKEN_RIGHT_BRACE)) break;
+
+      if(is_first_kv) is_first_kv = false;
+
+    }while(check_token(json, TOKEN_COMMA));
+    return kv_list_object(list);
+  }
+
+  switch(next(json)->type){
+
+    case TOKEN_STRING :
+      token_advance(json);
+      return string_object(to_string(current(json)->start, current(json)->length));
+
+    case TOKEN_NUMBER :
+      token_advance(json);
+      double value = strtod(current(json)->start, NULL);
+      return number_object(value);
+    
+    case TOKEN_BOOLEAN : 
+      token_advance(json);
+      return boolean_object(current(json)->length);
+
+    case TOKEN_NULL :
+      token_advance(json);
+      return new_object(OBJECT_NULL);
+
+    case TOKEN_LEFT_BRACE :
+      token_advance(json);
+      Object *obj = json_object(json);
+      if(obj == NULL){ 
+        obj = kv_list_object(NULL);
+      }
+      if(!consume_token(json, TOKEN_RIGHT_BRACE, "Expected closing brace.")){
+        return NULL;
+      }
+      return obj;
+      break;
+
+    case TOKEN_RIGHT_BRACKET : break;
+
+    case TOKEN_LEFT_BRACKET :
+      token_advance(json);
+      ObjectArray *arr = new_object_array(2);
+      bool is_first_item = true;
+      do{
+        if(!is_first_item) token_advance(json);
+
+        Object *item = json_object(json);
+        if(!item) break;
+        da_append(arr, *item);
+        if(is_first_item) is_first_item = false;
+      } while(check_token(json, TOKEN_COMMA));
+      if(!consume_token(json, TOKEN_RIGHT_BRACKET, "Expected closing bracket.")){
+        return NULL;
+      }
+      return object_array_object(arr);
+      break;
+
+    /* case TOKEN_COLON :
+      if(previous->type != TOKEN_STRING){
+        error(json, "Expected key string.");
+        return obj;
+      }
+      if(next(json)->type == TOKEN_LEFT_BRACE){} */
+
+    default: return NULL;
+  }
+  // token_advance(json);
+  // }
+  
+  return NULL;
+}
+
+Object *parse_json_file(const char *file_path){
   char *src = read_entire_file(file_path);
   if(!src) exit(1);
-  Lexer lexer = {
+
+  Json json = {
     .file_path = file_path,
     .start = src,
     .current = src,
+    .tokens = {0},
+    .current_token = NULL,
     .line = 1, .col = 1,
     .had_error = false
   };
 
-  Tokens tokens = {0};
-  init_tokens(&tokens);
-  scan_tokens(&lexer, src, &tokens);
-  if(lexer.had_error) exit(1);
+  init_tokens(&json.tokens);
+  scan_tokens(&json);
+  if(json.had_error) exit(1);
+
+  Object *obj = json_object(&json);
 #ifdef DEBUG_TOKENS
   for(int i = 0; i < tokens.count; i++){
     TokenType type = tokens.data[i].type;
