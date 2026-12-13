@@ -14,15 +14,30 @@ typedef struct {
   int tab_size;
 } Format;
 
-/* Json file to Object tree */
+/* Json file to Object tree. */
 Object *parse_json_file(const char *file_path);
+
+/* Check if a key exists in an Object. */
+bool object_has_key(Object *obj, const char *key);
+
+/* Get a value from an Object. */
+Object *object_get(Object *obj, const char *key);
+
+/* Put a value into an Object. */
+void object_put(Object *obj, const char *key, Object *value);
+
+/* Delete a KeyValue from an Object. */
+void object_delete(Object *obj, const char *key);
 
 /*
  * Object tree to json null terminated char array
  * Optional 'format' argument, use NULL if no you don't want formating.
  * Optional 'length' argument, pointer to store the length of the output. 
  */
-char *object_to_json_string(Object *obj, Format *format, int *length);
+char *object_to_string(Object *obj, Format *format, int *length);
+
+/* Print an Object to stdout */
+void print_object(Object *obj, Format *format);
 
 /*
  * Write directly to a file.
@@ -30,6 +45,8 @@ char *object_to_json_string(Object *obj, Format *format, int *length);
  */
 bool write_json_object_file(Object *obj, const char *file_path, Format *format);
 
+/* Convert char array into json String Object. */
+Object *string_object(const char *str);
 
 /* ==================================================================== */ 
 
@@ -41,7 +58,7 @@ bool write_json_object_file(Object *obj, const char *file_path, Format *format);
  ====================================================================== */ 
 
 typedef enum {
-  OBJECT_KV_LIST,
+  OBJECT_KV_TABLE,
   OBJECT_STRING,
   OBJECT_NUMBER,
   OBJECT_BOOLEAN,
@@ -64,18 +81,20 @@ typedef struct {
 typedef struct {
   String *key;
   Object *value;
+  bool is_occupied;
 } KeyValue;
 
 typedef struct {
   KeyValue *data;
   int cap;
   int count;
-} KeyValueList;
+  int num_occupied;
+} KeyValueTable;
 
 struct Object {
   ObjectType type;
   union {
-    KeyValueList *kv_list;
+    KeyValueTable *kv_table;
     ObjectArray *array;
     String *string;
     double number;
@@ -83,13 +102,16 @@ struct Object {
   };
 };
 
-#define da_append(arr, i)                                                    \
-  do {                                                                       \
-    if((arr)->count >= (arr)->cap) {                                         \
-      (arr)->cap *= 2;                                                       \
-      (arr)->data = realloc((arr)->data, (arr)->cap * sizeof(*(arr)->data)); \
-    }                                                                        \
-    (arr)->data[(arr)->count++] = (i);                                       \
+#define grow_da(arr, factor)                                               \
+  do {                                                                     \
+    (arr)->cap *= (factor);                                                \
+    (arr)->data = realloc((arr)->data, (arr)->cap * sizeof(*(arr)->data)); \
+  }while(0)
+
+#define da_append(arr, i)                             \
+  do {                                                \
+    if((arr)->count >= (arr)->cap) grow_da((arr), 2); \
+    (arr)->data[(arr)->count++] = (i);                \
   }while(0)
 
 #define string_add_text(str, src, length)                            \
@@ -102,7 +124,6 @@ struct Object {
     memcpy(&(str)->data[(str)->count], src, (length));               \
     (str)->count += length;                                          \
   }while(0)
-
 
 #include <stdlib.h>
 #include <stdint.h>
@@ -166,7 +187,7 @@ Object *object_array_object(ObjectArray *arr){
   return obj;
 }
 
-Object *string_object(String *str){
+Object *string_to_object(String *str){
   Object *obj = new_object(OBJECT_STRING);
   obj->string = str;
   return obj;
@@ -184,17 +205,24 @@ Object *boolean_object(int len){
   return obj;
 }
 
-KeyValueList *new_kv_list(size_t cap){
-  KeyValueList *list = malloc(sizeof(KeyValueList));
-  list->data = malloc(sizeof(KeyValue) * cap);
-  list->count = 0;
-  list->cap = cap;
-  return list;
+KeyValueTable *new_kv_table(size_t cap){
+  KeyValueTable *table = malloc(sizeof(KeyValueTable));
+  table->data = malloc(sizeof(KeyValue) * cap);
+  memset(table->data, 0, sizeof(KeyValue) * cap);
+  table->count = 0;
+  table->cap = cap;
+  table->num_occupied = 0;
+  return table;
 }
 
-Object *kv_list_object(KeyValueList *list){
-  Object *obj = new_object(OBJECT_KV_LIST);
-  obj->kv_list = list;
+void free_kb_table(KeyValueTable **table){
+  free((*table)->data);
+  *table = NULL;
+}
+
+Object *kv_table_object(KeyValueTable *table){
+  Object *obj = new_object(OBJECT_KV_TABLE);
+  obj->kv_table = table;
   return obj;
 }
 
@@ -283,9 +311,31 @@ String *new_string(int cap) {
   return str;
 }
 
-String *to_string(char *src, int len){
+bool strings_equal(String *str1, String *str2) {
+  int i = 0;
+  for(; i < str1->count; i++) {
+    if(str1->data[i] != str2->data[i]) return false;
+  }
+  return i == str2->count;
+}
+
+String *to_string(const char *src){
+  size_t len = strlen(src);
   String *str = new_string(len + 1);
   memcpy(str->data, src, (size_t)len);
+  str->data[len] = 0;
+  str->count = len;
+}
+
+Object *string_object(const char *str){
+  Object *obj = new_object(OBJECT_STRING);
+  obj->string = to_string(str);
+  return obj;
+}
+
+String *to_nstring(char *src, size_t len){
+  String *str = new_string(len + 1);
+  memcpy(str->data, src, len);
   str->data[len] = 0;
   str->count = len;
 }
@@ -308,7 +358,7 @@ void tokens_append(Tokens *tokens, Token item){
 Token *make_string_token(char *start, int len, int line, int col){
   Token *token = malloc(sizeof(Token));
   token->type = TOKEN_STRING;
-  token->start = to_string(start, len)->data;
+  token->start = to_nstring(start, len)->data;
   token->length = len;
   token->line = line;
   token->col = col;
@@ -708,12 +758,106 @@ Token *current(Json *json){
   return json->current_token;
 }
 
+uint32_t hash(String *str){
+  uint32_t result = 0;
+  for(int i = 0; i < str->count; i++) {
+    result = result * 33 + (uint8_t)str->data[i];
+  }
+  return result;
+}
+
+uint32_t kv_table_put(KeyValueTable **table, String *key, Object *obj) {
+  if((*table)->num_occupied > 0.7 * (*table)->cap){
+    KeyValueTable *new_table = new_kv_table((*table)->cap * 2);
+    for(int i = 0; i < (*table)->cap; i++){
+      if((*table)->data[i].is_occupied) {
+        kv_table_put(&new_table, (*table)->data[i].key, (*table)->data[i].value);
+      }
+    }
+    free_kb_table(table);
+    (*table) = new_table;
+    return 0;
+  }
+  
+  uint32_t h = hash(key) % (*table)->cap;
+  int i = 0;
+  for(; (*table)->data[h].is_occupied && !strings_equal((*table)->data[h].key, key); i++){
+    h = (h + 1) % (*table)->cap;
+  }
+  if(!(*table)->data[h].is_occupied) (*table)->num_occupied++;
+  (*table)->data[h].key = key;
+  (*table)->data[h].value = obj;
+  (*table)->data[h].is_occupied = true;
+  return h;
+}
+
+void kv_table_delete(KeyValueTable *table, String *key) {
+  uint32_t h = hash(key) % table->cap;
+  int i = 0;
+  for(; table->data[h].is_occupied && !strings_equal(table->data[h].key, key); i++){
+    h = (h + 1) % table->cap;
+  }
+  if(table->data[h].is_occupied){
+    memset(&table->data[h], 0, sizeof(KeyValue));
+  }
+}
+
+Object *kv_table_get(KeyValueTable *table, String *key) {
+  uint32_t h = hash(key) % table->cap;
+  int i = 0;
+  for(; table->data[h].is_occupied && !strings_equal(table->data[h].key, key); i++){
+    h = (h + 1) % table->cap;
+  }
+  if(table->data[h].is_occupied) return table->data[h].value;
+  return NULL;
+}
+
+bool is_kv_table(Object *obj){
+  return obj->type == OBJECT_KV_TABLE;
+}
+
+void assert_is_table(Object *obj){
+  if(!is_kv_table(obj)) {
+    printf("Invalid Object type, obj.type != OBJECT_KV_TABLE\n");
+    exit(1);
+  }
+}
+
+bool object_has_key(Object *obj, const char *key) {
+  assert_is_table(obj);
+  KeyValueTable *table = obj->kv_table;
+  uint32_t h = hash(to_string(key)) % table->cap;
+  int i = 0;
+  for(; 
+    table->data[h].is_occupied && 
+    !strings_equal(table->data[h].key, to_string(key));
+    i++
+  ){
+    h = (h + 1) % table->cap;
+  }
+  return table->data[h].is_occupied;
+}
+
+void object_put(Object *obj, const char *key, Object *value) {
+  assert_is_table(obj);
+  kv_table_put(&obj->kv_table, to_string(key), value);
+}
+
+Object *object_get(Object *obj, const char *key) {
+  assert_is_table(obj);
+  return kv_table_get(obj->kv_table, to_string(key));
+}
+
+void object_delete(Object *obj, const char *key){
+  assert_is_table(obj);
+  kv_table_delete(obj->kv_table, to_string(key));
+}
+
 Object *json_object(Json *json){
 
   if(current(json) && current(json)->type == TOKEN_LEFT_BRACE){
     if(next(json)->type == TOKEN_RIGHT_BRACE) return NULL;
-    KeyValueList *list = new_kv_list(2);
-    KeyValue kv = {0};
+    KeyValueTable *table = new_kv_table(10);
     bool is_first_kv = true;
     int i = 0;
     do {
@@ -723,21 +867,22 @@ Object *json_object(Json *json){
         return NULL;
       }
         
-      kv.key = to_string(current(json)->start, current(json)->length);
+      String *key = to_nstring(current(json)->start, current(json)->length);
 
       if(!consume_token(json, TOKEN_COLON, "Expected ':'.")){
         return NULL;
       }
 
-      kv.value = json_object(json);
-      da_append(list, kv);
+      Object *value = json_object(json);
+
+      uint32_t index = kv_table_put(&table, key, value);
 
       if(check_token(json, TOKEN_RIGHT_BRACE)) break;
 
       if(is_first_kv) is_first_kv = false;
 
     }while(check_token(json, TOKEN_COMMA));
-    return kv_list_object(list);
+    return kv_table_object(table);
 
   }
 
@@ -745,7 +890,8 @@ Object *json_object(Json *json){
 
     case TOKEN_STRING :
       token_advance(json);
-      return string_object(to_string(current(json)->start, current(json)->length));
+      String *str = to_nstring(current(json)->start, current(json)->length);
+      return string_to_object(str);
 
     case TOKEN_NUMBER :
       token_advance(json);
@@ -764,7 +910,7 @@ Object *json_object(Json *json){
       token_advance(json);
       Object *obj = json_object(json);
       if(obj == NULL){ 
-        obj = kv_list_object(NULL);
+        obj = kv_table_object(NULL);
       }
       if(!consume_token(json, TOKEN_RIGHT_BRACE, "Expected closing brace.")){
         return NULL;
@@ -840,20 +986,20 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       string_add_text(str, "\"", 1);
       break;
 
-    case OBJECT_KV_LIST : 
-      KeyValueList *list = obj->kv_list;
+    case OBJECT_KV_TABLE : 
+      KeyValueTable *table = obj->kv_table;
       string_add_text(str, "{", 1);
-      if(list) {
+      if(table) {
         pad++;
         string_add_text(str, "\n", 1);
-        for(int i = 0; i < list->count; i++){
-          KeyValue kv = list->data[i];
+        for(int i = 0; i < table->count; i++){
+          KeyValue kv = table->data[i];
           sprint_pad(str, pad, format);
           string_add_text(str, "\"", 1);
           string_add_text(str, kv.key->data, kv.key->count);
           string_add_text(str, "\": ", 3);
           sprint_object(kv.value, str, pad, format);
-          if(i < list->count - 1) string_add_text(str, ",\n", 2);
+          if(i < table->count - 1) string_add_text(str, ",\n", 2);
         }
         pad--;
         string_add_text(str, "\n", 1);
@@ -880,6 +1026,17 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       string_add_text(str, "]", 1);
     break;
   }
+}
+
+void print_object(Object *obj, Format *format) {
+  if(!obj) {
+    printf("Object is NULL\n");
+    return;
+  } 
+  String *str = new_string(10);
+  sprint_object(obj, str, 0, format);
+  str->data[str->count] = 0;
+  printf("%s\n", str->data);
 }
 
 Object *parse_json_file(const char *file_path){
@@ -917,14 +1074,14 @@ Object *parse_json_file(const char *file_path){
 #ifdef DEBUG_OBJECT
 
   int length = 0;
-  char *out = object_to_json_string(obj, NULL, &length);
+  char *out = object_to_string(obj, NULL, &length);
   printf("%s\n", out);
 
 #endif /* DEBUG_OBJECT */
 
 }
 
-char *object_to_json_string(Object *obj, Format *format, int *length){
+char *object_to_string(Object *obj, Format *format, int *length){
   String *str = new_string(256);
   sprint_object(obj, str, 0, format);
   str->data[str->count] = 0;
@@ -940,7 +1097,7 @@ bool write_json_object_file(Object *obj, const char *file_path, Format *format){
   }
 
   int length = 0;
-  char *data = object_to_json_string(obj, format, &length);
+  char *data = object_to_string(obj, format, &length);
 
   size_t written = fwrite(data, sizeof(char), length, file);
 
