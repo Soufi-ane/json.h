@@ -237,7 +237,9 @@ HashMap *new_hashmap(size_t cap){
 }
 
 void free_kb_map(HashMap **map){
+  if(!map || !(*map)) return;
   free((*map)->data);
+  free(*map);
   *map = NULL;
 }
 
@@ -332,6 +334,13 @@ String *new_string(int cap) {
   return str;
 }
 
+void free_string(String **str){
+  if(!str || !(*str)) return;
+  free((*str)->data);
+  free(*str);
+  *str = NULL;
+}
+
 bool strings_equal(String *str1, String *str2) {
   int i = 0;
   for(; i < str1->count; i++) {
@@ -341,6 +350,7 @@ bool strings_equal(String *str1, String *str2) {
 }
 
 String *to_string(const char *src){
+  if(!src) return NULL;
   size_t len = strlen(src);
   String *str = new_string(len + 1);
   memcpy(str->data, src, (size_t)len);
@@ -397,6 +407,7 @@ Token make_token(Json *json, TokenType type, int len){
 }
 
 void error(Json *json, const char *format, ...){
+  if(!json) return;
   va_list args;
   va_start(args, format);
   json->had_error = true;
@@ -597,7 +608,7 @@ char *resolve_json_string(Json *json, char *str, int len, int *out_len){
       result[result_index++] = curr;
     }
   }
-  *out_len = result_index;
+  if(out_len) *out_len = result_index;
   result[result_index] = 0;
   return result;
 }
@@ -797,9 +808,6 @@ uint32_t hash(String *str){
 }
 
 uint32_t hashmap_put(HashMap **map, String *key, Object *obj) {
-  if(strings_equal(to_string("key9"), key)){
-    printf("1 here\n");
-  }
   if((*map)->count > 0.7 * (*map)->cap){
     HashMap *new_map = new_hashmap((*map)->cap * 2);
 
@@ -923,7 +931,7 @@ Object *json_object(Json *json){
         token_advance(json);
         return NULL;
       }
-        
+
       String *key = to_nstring(current(json)->start, current(json)->length);
 
       if(!consume_token(json, TOKEN_COLON, "Expected colon ':'.")){
@@ -1049,7 +1057,6 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       int written = snprintf(
         buff, sizeof(buff), num == floor(num) ? "%g" : "%.2f", num
       );
-      printf("written : %d\n", written);
       string_add_text(str, buff, written);
       break;
 
