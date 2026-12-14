@@ -8,6 +8,8 @@
  ====================================================================== */ 
 
 typedef struct Object Object;
+typedef struct List List;
+typedef struct HashMap HashMap;
 
 typedef struct {
   bool spaces_for_tabs;
@@ -17,17 +19,17 @@ typedef struct {
 /* Json file to Object tree. */
 Object *parse_json_file(const char *file_path);
 
-/* Check if a key exists in an Object. */
-bool object_has_key(Object *obj, const char *key);
+/* Check if a key exists in a HashMap. */
+bool map_has_key(HashMap *map, const char *key);
 
-/* Get a value from an Object. */
-Object *object_get(Object *obj, const char *key);
+/* Get a value from a HashMap. */
+Object *map_get(HashMap *map, const char *key);
 
-/* Put a value into an Object. */
-void object_put(Object *obj, const char *key, Object *value);
+/* Put a value into a HashMap. */
+void map_put(HashMap *map, const char *key, Object *value);
 
-/* Delete a KeyValue from an Object. */
-void object_delete(Object *obj, const char *key);
+/* Delete a KeyValue from a HashMap. */
+void map_delete(HashMap *map, const char *key);
 
 /*
  * Object tree to json null terminated char array
@@ -45,8 +47,26 @@ void print_object(Object *obj, Format *format);
  */
 bool write_json_object_file(Object *obj, const char *file_path, Format *format);
 
+/* Create new HashMap, initialized to 0. */
+HashMap *new_hashmap(size_t cap);
+
+/* Create new List. */
+List *new_list(int cap);
+
 /* Convert char array into json String Object. */
 Object *string_object(const char *str);
+
+/* Convert double into json number Object. */
+Object *number_object(double number);
+
+/* Convert C bool into json boolean Object. */
+Object *boolean_object(bool boolean);
+
+/* Convert Object list into json Array Object. */
+Object *list_object(List *list);
+
+/* Convert HashMap into json Object. */
+Object *map_object(HashMap *map);
 
 /* ==================================================================== */ 
 
@@ -58,19 +78,19 @@ Object *string_object(const char *str);
  ====================================================================== */ 
 
 typedef enum {
-  OBJECT_KV_TABLE,
+  OBJECT_MAP,
   OBJECT_STRING,
   OBJECT_NUMBER,
   OBJECT_BOOLEAN,
   OBJECT_NULL,
-  OBJECT_ARRAY,
+  OBJECT_LIST,
 } ObjectType;
 
-typedef struct {
+struct List {
   Object *data;
   int cap;
   int count;
-} ObjectArray;
+};
 
 typedef struct {
   char *data;
@@ -84,18 +104,17 @@ typedef struct {
   bool is_occupied;
 } KeyValue;
 
-typedef struct {
+struct HashMap {
   KeyValue *data;
   int cap;
   int count;
-  int num_occupied;
-} KeyValueTable;
+};
 
 struct Object {
   ObjectType type;
   union {
-    KeyValueTable *kv_table;
-    ObjectArray *array;
+    HashMap *map;
+    List *list;
     String *string;
     double number;
     bool boolean;
@@ -126,8 +145,11 @@ struct Object {
   }while(0)
 
 #include <stdlib.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
+#include <math.h>
+#include <inttypes.h>
 
 typedef enum {
   TOKEN_KEYWORD,
@@ -174,16 +196,16 @@ Object *new_object(ObjectType type){
   return obj;
 }
 
-ObjectArray *new_object_array(int cap){
-  ObjectArray *arr = malloc(sizeof(ObjectArray));
-  arr->data = malloc(sizeof(Object) * cap);
-  arr->cap = cap;
-  arr->count = 0;
+List *new_list(int cap){
+  List *list = malloc(sizeof(List));
+  list->data = malloc(sizeof(Object) * cap);
+  list->cap = cap;
+  list->count = 0;
 }
 
-Object *object_array_object(ObjectArray *arr){
-  Object *obj = new_object(OBJECT_ARRAY);
-  obj->array = arr;
+Object *list_object(List *list){
+  Object *obj = new_object(OBJECT_LIST);
+  obj->list = list;
   return obj;
 }
 
@@ -199,30 +221,29 @@ Object *number_object(double number){
   return obj;
 }
 
-Object *boolean_object(int len){
+Object *boolean_object(bool boolean){
   Object *obj = new_object(OBJECT_BOOLEAN);
-  obj->boolean = len == 4; /*  "true" => 4 / "false" => 5, Albert Einstein.  */
+  obj->boolean = boolean;
   return obj;
 }
 
-KeyValueTable *new_kv_table(size_t cap){
-  KeyValueTable *table = malloc(sizeof(KeyValueTable));
-  table->data = malloc(sizeof(KeyValue) * cap);
-  memset(table->data, 0, sizeof(KeyValue) * cap);
-  table->count = 0;
-  table->cap = cap;
-  table->num_occupied = 0;
-  return table;
+HashMap *new_hashmap(size_t cap){
+  HashMap *map = malloc(sizeof(HashMap));
+  map->data = malloc(sizeof(KeyValue) * cap);
+  memset(map->data, 0, sizeof(KeyValue) * cap);
+  map->count = 0;
+  map->cap = cap;
+  return map;
 }
 
-void free_kb_table(KeyValueTable **table){
-  free((*table)->data);
-  *table = NULL;
+void free_kb_map(HashMap **map){
+  free((*map)->data);
+  *map = NULL;
 }
 
-Object *kv_table_object(KeyValueTable *table){
-  Object *obj = new_object(OBJECT_KV_TABLE);
-  obj->kv_table = table;
+Object *map_object(HashMap *map){
+  Object *obj = new_object(OBJECT_MAP);
+  obj->map = map;
   return obj;
 }
 
@@ -375,11 +396,17 @@ Token make_token(Json *json, TokenType type, int len){
   return token;
 }
 
-void error(Json *json, const char *msg){
-  fprintf(
-    stderr, "JSON Error :\n  %s:%d:%d: %s\n",
-    json->file_path, json->line, json->col, msg);
+void error(Json *json, const char *format, ...){
+  va_list args;
+  va_start(args, format);
   json->had_error = true;
+  fprintf(
+    stderr, "JSON Error :\n  %s:%d:%d: ",
+    json->file_path, json->line, json->col
+  );
+  vfprintf(stderr, format, args);
+  fprintf(stderr, "\n");
+  va_end(args);
 }
 
 bool is_escape_code(char c){
@@ -720,18 +747,19 @@ void scan_tokens(Json *json){
   }
 }
 
-Token *next(Json *json){
-  if(json->current_token) return &json->current_token[1];
+Token *next(Json *json, int distance){
+  if(json->tokens.count <= distance) return NULL;
+  if(json->current_token) return &json->current_token[distance]; 
   return json->tokens.data;
 }
 
 bool is_last_token(Json *json){
-  return next(json)->type == TOKEN_EOF; 
+  return next(json, 1)->type == TOKEN_EOF; 
 }
 
 void token_advance(Json *json){
   if(!is_last_token(json)) {
-    json->current_token = next(json);
+    json->current_token = next(json, 1);
   } 
 }
 
@@ -743,15 +771,17 @@ Token *previous_token(Json *json){
 }
 
 bool consume_token(Json *json, TokenType type, const char *err){
-  if(next(json)->type == type){
+  if(next(json, 1)->type == type){
     token_advance(json);
     return true;
   }
+  error(json, err);
   return false;
 }
 
-bool check_token(Json *json, TokenType type){
-  return next(json)->type == type;
+bool check_token(Json *json, TokenType type, int distance){
+  Token * n = next(json, distance);
+  return n && n->type == type;
 }
 
 Token *current(Json *json){
@@ -766,127 +796,161 @@ uint32_t hash(String *str){
   return result;
 }
 
-uint32_t kv_table_put(KeyValueTable **table, String *key, Object *obj) {
-  if((*table)->num_occupied > 0.7 * (*table)->cap){
-    KeyValueTable *new_table = new_kv_table((*table)->cap * 2);
-    for(int i = 0; i < (*table)->cap; i++){
-      if((*table)->data[i].is_occupied) {
-        kv_table_put(&new_table, (*table)->data[i].key, (*table)->data[i].value);
+uint32_t hashmap_put(HashMap **map, String *key, Object *obj) {
+  if(strings_equal(to_string("key9"), key)){
+    printf("1 here\n");
+  }
+  if((*map)->count > 0.7 * (*map)->cap){
+    HashMap *new_map = new_hashmap((*map)->cap * 2);
+
+    for(int i = 0; i < (*map)->cap; i++){
+      if((*map)->data[i].is_occupied) {
+        hashmap_put(&new_map, (*map)->data[i].key, (*map)->data[i].value);
       }
     }
-    free_kb_table(table);
-    (*table) = new_table;
-    return 0;
+    free_kb_map(map);
+    (*map) = new_map;
   }
   
-  uint32_t h = hash(key) % (*table)->cap;
+  uint32_t h = hash(key) % (*map)->cap;
   int i = 0;
-  for(; (*table)->data[h].is_occupied && !strings_equal((*table)->data[h].key, key); i++){
-    h = (h + 1) % (*table)->cap;
+  for(; (*map)->data[h].is_occupied && !strings_equal((*map)->data[h].key, key); i++){
+    h = (h + 1) % (*map)->cap;
   }
-  if(!(*table)->data[h].is_occupied) (*table)->num_occupied++;
-  (*table)->data[h].key = key;
-  (*table)->data[h].value = obj;
-  (*table)->data[h].is_occupied = true;
+  if(!(*map)->data[h].is_occupied) (*map)->count++;
+  (*map)->data[h].key = key;
+  (*map)->data[h].value = obj;
+  (*map)->data[h].is_occupied = true;
   return h;
 }
 
-void kv_table_delete(KeyValueTable *table, String *key) {
-  uint32_t h = hash(key) % table->cap;
+void hashmap_delete(HashMap *map, String *key) {
+  uint32_t h = hash(key) % map->cap;
   int i = 0;
-  for(; table->data[h].is_occupied && !strings_equal(table->data[h].key, key); i++){
-    h = (h + 1) % table->cap;
+  for(; map->data[h].is_occupied && !strings_equal(map->data[h].key, key); i++){
+    h = (h + 1) % map->cap;
   }
-  if(table->data[h].is_occupied){
-    memset(&table->data[h], 0, sizeof(KeyValue));
+  if(map->data[h].is_occupied){
+    memset(&map->data[h], 0, sizeof(KeyValue));
   }
 }
 
-Object *kv_table_get(KeyValueTable *table, String *key) {
-  uint32_t h = hash(key) % table->cap;
+Object *hashmap_get(HashMap *map, String *key) {
+  if(!map) return NULL;
+  uint32_t h = hash(key) % map->cap;
   int i = 0;
-  for(; table->data[h].is_occupied && !strings_equal(table->data[h].key, key); i++){
-    h = (h + 1) % table->cap;
+  for(; map->data[h].is_occupied && !strings_equal(map->data[h].key, key); i++){
+    h = (h + 1) % map->cap;
   }
-  if(table->data[h].is_occupied) return table->data[h].value;
+  if(map->data[h].is_occupied) return map->data[h].value;
   return NULL;
 }
 
-bool is_kv_table(Object *obj){
-  return obj->type == OBJECT_KV_TABLE;
+bool is_map(Object *obj){
+  return obj->type == OBJECT_MAP;
 }
 
-void assert_is_table(Object *obj){
-  if(!is_kv_table(obj)) {
-    printf("Invalid Object type, obj.type != OBJECT_KV_TABLE\n");
+void assert_is_map(Object *obj){
+  if(!is_map(obj)) {
+    printf("Invalid Object type, obj.type != OBJECT_MAP\n");
     exit(1);
   }
 }
 
-bool object_has_key(Object *obj, const char *key) {
-  assert_is_table(obj);
-  KeyValueTable *table = obj->kv_table;
-  uint32_t h = hash(to_string(key)) % table->cap;
+bool map_has_key(HashMap *map, const char *key) {
+  uint32_t h = hash(to_string(key)) % map->cap;
   int i = 0;
   for(; 
-    table->data[h].is_occupied && 
-    !strings_equal(table->data[h].key, to_string(key));
+    map->data[h].is_occupied && 
+    !strings_equal(map->data[h].key, to_string(key));
     i++
   ){
-    h = (h + 1) % table->cap;
+    h = (h + 1) % map->cap;
   }
-  return table->data[h].is_occupied;
+  return map->data[h].is_occupied;
+}
+
+void map_put(HashMap *map, const char *key, Object *value) {
+  hashmap_put(&map, to_string(key), value);
 }
 
 void object_put(Object *obj, const char *key, Object *value) {
-  assert_is_table(obj);
-  kv_table_put(&obj->kv_table, to_string(key), value);
+  assert_is_map(obj);
+  hashmap_put(&obj->map, to_string(key), value);
+}
+
+Object *map_get(HashMap *map, const char *key) {
+  return hashmap_get(map, to_string(key));
 }
 
 Object *object_get(Object *obj, const char *key) {
-  assert_is_table(obj);
-  return kv_table_get(obj->kv_table, to_string(key));
+  assert_is_map(obj);
+  return hashmap_get(obj->map, to_string(key));
+}
+
+void map_delete(HashMap *map, const char *key){
+  hashmap_delete(map, to_string(key));
 }
 
 void object_delete(Object *obj, const char *key){
-  assert_is_table(obj);
-  kv_table_delete(obj->kv_table, to_string(key));
+  assert_is_map(obj);
+  hashmap_delete(obj->map, to_string(key));
+}
+
+void list_append(List *list, Object *item) {
+  da_append(list, *item);
+}
+
+void advance_until(Json *json, TokenType type) {
+  while(!is_last_token(json) && next(json, 1)->type != type)
+    token_advance(json);
 }
 
 Object *json_object(Json *json){
+  static int count = 0;
 
   if(current(json) && current(json)->type == TOKEN_LEFT_BRACE){
-    if(next(json)->type == TOKEN_RIGHT_BRACE) return NULL;
-    KeyValueTable *table = new_kv_table(10);
+    if(next(json, 1)->type == TOKEN_RIGHT_BRACE) return NULL;
+    HashMap *map = new_hashmap(10);
     bool is_first_kv = true;
     int i = 0;
     do {
-      if(!is_first_kv) token_advance(json);
+      if(!is_first_kv) {
+        if(check_token(json, TOKEN_STRING, 2)) token_advance(json);
+      } 
 
-      if(!consume_token(json, TOKEN_STRING, "Expected key string.")){
+      if(!consume_token(json, TOKEN_STRING, "Extra comma at end of Object")){
+        token_advance(json);
         return NULL;
       }
         
       String *key = to_nstring(current(json)->start, current(json)->length);
 
-      if(!consume_token(json, TOKEN_COLON, "Expected ':'.")){
+      if(!consume_token(json, TOKEN_COLON, "Expected colon ':'.")){
+        advance_until(json, TOKEN_RIGHT_BRACE);
         return NULL;
       }
 
       Object *value = json_object(json);
 
-      uint32_t index = kv_table_put(&table, key, value);
+      uint32_t index = hashmap_put(&map, key, value);
 
-      if(check_token(json, TOKEN_RIGHT_BRACE)) break;
+      if(check_token(json, TOKEN_RIGHT_BRACE, 1)) break;
 
       if(is_first_kv) is_first_kv = false;
 
-    }while(check_token(json, TOKEN_COMMA));
-    return kv_table_object(table);
+      if(current(json)->type == TOKEN_STRING && check_token(json, TOKEN_COLON, 1)){
+        error(json, "Expected value for \"%s\".", key->data);
+        advance_until(json, TOKEN_RIGHT_BRACE);
+        return NULL;
+      }
+
+    }while(check_token(json, TOKEN_COMMA, 1));
+    return map_object(map);
 
   }
 
-  switch(next(json)->type){
+  switch(next(json, 1)->type){
 
     case TOKEN_STRING :
       token_advance(json);
@@ -900,7 +964,8 @@ Object *json_object(Json *json){
     
     case TOKEN_BOOLEAN : 
       token_advance(json);
-      return boolean_object(current(json)->length);
+      /*  "true" => 4 / "false" => 5, Albert Einstein.  */
+      return boolean_object(current(json)->length == 4); 
 
     case TOKEN_NULL :
       token_advance(json);
@@ -910,32 +975,41 @@ Object *json_object(Json *json){
       token_advance(json);
       Object *obj = json_object(json);
       if(obj == NULL){ 
-        obj = kv_table_object(NULL);
+        obj = map_object(NULL);
       }
-      if(!consume_token(json, TOKEN_RIGHT_BRACE, "Expected closing brace.")){
+      if(!check_token(json, TOKEN_RIGHT_BRACE, 1)){
+
+        if(check_token(json, TOKEN_STRING, 1)){
+          error(json, "Expected comma between object members.");
+        }else {
+          // if(previous_token(json))
+          error(json, "Expected closing brace '}'.");
+        }
+        token_advance(json);
         return NULL;
       }
+      token_advance(json);
       return obj;
-      break;
 
     case TOKEN_RIGHT_BRACKET : break;
 
     case TOKEN_LEFT_BRACKET :
       token_advance(json);
-      ObjectArray *arr = new_object_array(2);
+      List *list = new_list(2);
       bool is_first_item = true;
       do{
         if(!is_first_item) token_advance(json);
 
         Object *item = json_object(json);
         if(!item) break;
-        da_append(arr, *item);
+        da_append(list, *item);
         if(is_first_item) is_first_item = false;
-      } while(check_token(json, TOKEN_COMMA));
-      if(!consume_token(json, TOKEN_RIGHT_BRACKET, "Expected closing bracket.")){
+      } while(check_token(json, TOKEN_COMMA, 1));
+      if(!consume_token(json, TOKEN_RIGHT_BRACKET, "Expected closing bracket ']'.")){
+        token_advance(json);
         return NULL;
       }
-      return object_array_object(arr);
+      return list_object(list);
       break;
 
     default: return NULL;
@@ -970,8 +1044,12 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       string_add_text(str, "null", 4); break;
 
     case OBJECT_NUMBER : 
-      char buff[10];
-      int written = snprintf(buff, sizeof(buff), "%.1E", obj->number);
+      char buff[512];
+      double num = obj->number;
+      int written = snprintf(
+        buff, sizeof(buff), num == floor(num) ? "%g" : "%.2f", num
+      );
+      printf("written : %d\n", written);
       string_add_text(str, buff, written);
       break;
 
@@ -986,20 +1064,25 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       string_add_text(str, "\"", 1);
       break;
 
-    case OBJECT_KV_TABLE : 
-      KeyValueTable *table = obj->kv_table;
+    case OBJECT_MAP : 
+      HashMap *map = obj->map;
       string_add_text(str, "{", 1);
-      if(table) {
+      if(map) {
         pad++;
         string_add_text(str, "\n", 1);
-        for(int i = 0; i < table->count; i++){
-          KeyValue kv = table->data[i];
-          sprint_pad(str, pad, format);
-          string_add_text(str, "\"", 1);
-          string_add_text(str, kv.key->data, kv.key->count);
-          string_add_text(str, "\": ", 3);
-          sprint_object(kv.value, str, pad, format);
-          if(i < table->count - 1) string_add_text(str, ",\n", 2);
+        bool found_occupied = false;
+        for(int i = 0; i < map->cap; i++){
+          if(map->data[i].is_occupied){
+            if(found_occupied ) string_add_text(str, ",\n", 2);
+            KeyValue kv = map->data[i];
+            sprint_pad(str, pad, format);
+            string_add_text(str, "\"", 1);
+            string_add_text(str, kv.key->data, kv.key->count);
+            string_add_text(str, "\": ", 3);
+            sprint_object(kv.value, str, pad, format);
+
+            found_occupied = true;
+          }
         }
         pad--;
         string_add_text(str, "\n", 1);
@@ -1008,16 +1091,16 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       string_add_text(str, "}", 1);
       break;
 
-    case OBJECT_ARRAY :
+    case OBJECT_LIST :
       string_add_text(str, "[", 1);
-      if(obj->array->count) {
+      if(obj->list->count) {
         string_add_text(str, "\n", 1);
         pad++;
-        for(int i = 0; i < obj->array->count; i++){
-          Object o = obj->array->data[i];
+        for(int i = 0; i < obj->list->count; i++){
+          Object o = obj->list->data[i];
           sprint_pad(str, pad, format);
           sprint_object(&o, str, pad, format);
-          if(i < obj->array->count - 1) string_add_text(str, ",", 1);
+          if(i < obj->list->count - 1) string_add_text(str, ",", 1);
           string_add_text(str, "\n", 1);
         }
         pad--;
@@ -1059,6 +1142,8 @@ Object *parse_json_file(const char *file_path){
 
   Object *obj = json_object(&json);
 
+  if(json.had_error) exit(1);
+
 #ifdef DEBUG_TOKENS
 
   for(int i = 0; i < json.tokens.count; i++){
@@ -1079,6 +1164,7 @@ Object *parse_json_file(const char *file_path){
 
 #endif /* DEBUG_OBJECT */
 
+  return obj;
 }
 
 char *object_to_string(Object *obj, Format *format, int *length){
