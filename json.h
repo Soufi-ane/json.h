@@ -917,10 +917,6 @@ Object *hashmap_get(HashMap *map, String *key) {
   return NULL;
 }
 
-bool is_map(Object *obj){
-  return obj->type == OBJECT_MAP;
-}
-
 void assert_is_map(Object *obj){
   if(!is_map(obj)) {
     printf("Invalid Object type, obj.type != OBJECT_MAP\n");
