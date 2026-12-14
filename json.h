@@ -31,6 +31,14 @@ typedef enum {
 /* Json file to Object tree. */
   Object *parse_json_file(const char *file_path);
 
+/* Check Object type. */
+  bool is_number(Object *obj);
+  bool is_string(Object *obj);
+  bool is_list(Object *obj);
+  bool is_map(Object *obj);
+  bool is_null(Object *obj);
+  bool is_boolean(Object *obj);
+
 /*
  * Object tree to json null terminated char array
  * 'format' argument, NULL uses default values.
@@ -166,6 +174,13 @@ struct Object {
     bool boolean;
   };
 };
+
+bool is_number(Object *obj) { return obj->type == OBJECT_NUMBER;  }
+bool is_string(Object *obj) { return obj->type == OBJECT_STRING;  }
+bool is_list(Object *obj)   { return obj->type == OBJECT_LIST;    }
+bool is_map(Object *obj)    { return obj->type == OBJECT_MAP;     }
+bool is_null(Object *obj)   { return obj->type == OBJECT_NULL;    }
+bool is_boolean(Object *obj){ return obj->type == OBJECT_BOOLEAN; }
 
 #define grow_da(arr, factor)                                               \
   do {                                                                     \
@@ -407,6 +422,11 @@ String *to_string(const char *src){
 Object *string_object(const char *str){
   Object *obj = new_object(OBJECT_STRING);
   obj->string = to_string(str);
+  return obj;
+}
+
+Object *null_object(){
+  Object *obj = new_object(OBJECT_NULL);
   return obj;
 }
 
