@@ -16,67 +16,6 @@ typedef struct {
   int tab_size;
 } Format;
 
-/* Json file to Object tree. */
-Object *parse_json_file(const char *file_path);
-
-/* Check if a key exists in a HashMap. */
-bool map_has_key(HashMap *map, const char *key);
-
-/* Get a value from a HashMap. */
-Object *map_get(HashMap *map, const char *key);
-
-/* Put a value into a HashMap. */
-void map_put(HashMap *map, const char *key, Object *value);
-
-/* Delete a KeyValue from a HashMap. */
-void map_delete(HashMap *map, const char *key);
-
-/*
- * Object tree to json null terminated char array
- * Optional 'format' argument, use NULL if no you don't want formating.
- * Optional 'length' argument, pointer to store the length of the output. 
- */
-char *object_to_string(Object *obj, Format *format, int *length);
-
-/* Print an Object to stdout */
-void print_object(Object *obj, Format *format);
-
-/*
- * Write directly to a file.
- * Returns true on success. 
- */
-bool write_json_object_file(Object *obj, const char *file_path, Format *format);
-
-/* Create new HashMap, initialized to 0. */
-HashMap *new_hashmap(size_t cap);
-
-/* Create new List. */
-List *new_list(int cap);
-
-/* Convert char array into json String Object. */
-Object *string_object(const char *str);
-
-/* Convert double into json number Object. */
-Object *number_object(double number);
-
-/* Convert C bool into json boolean Object. */
-Object *boolean_object(bool boolean);
-
-/* Convert Object list into json Array Object. */
-Object *list_object(List *list);
-
-/* Convert HashMap into json Object. */
-Object *map_object(HashMap *map);
-
-/* ==================================================================== */ 
-
-
-#ifdef JSON_IMPLEMENTATION
-
-/*
- * Implementation
- ====================================================================== */ 
-
 typedef enum {
   OBJECT_MAP,
   OBJECT_STRING,
@@ -86,16 +25,123 @@ typedef enum {
   OBJECT_LIST,
 } ObjectType;
 
+
+/* ============================ Json ================================== */ 
+
+/* Json file to Object tree. */
+  Object *parse_json_file(const char *file_path);
+
+/*
+ * Object tree to json null terminated char array
+ * 'format' argument, NULL uses default values.
+ * 'length' argument, pointer to store the length of the output. 
+ */
+  char *object_to_string(Object *obj, Format *format, size_t *length);
+
+/* Print an Object to stdout */
+  void print_object(Object *obj, Format *format);
+
+/*
+ * Write directly to a file.
+ * Returns true on success. 
+ */
+  bool write_json_object_file(Object *obj, const char *file_path, Format *format);
+
+/* Create new Object. */
+  Object *new_object(ObjectType type);
+
+/* Check if a key exists in an Object, crashes if obj is not a Map.*/
+  bool object_has_key(Object *obj, const char *key);
+
+/* Get a value from an Object. crashes if obj is not a Map. */
+  Object *object_get(Object *obj, const char *key);
+  
+/* Put a value into an Object, crashes if obj is not a Map. */
+  void object_put(Object *obj, const char *key, Object *value);
+
+/* Delete a record from an Object, crashes if obj is not a Map. */
+  void object_delete(Object *obj, const char *key);
+
+/* Convert char array into json String Object. */
+  Object *string_object(const char *str);
+
+/* Convert double into json number Object. */
+  Object *number_object(double number);
+
+/* Convert C bool into json boolean Object. */
+  Object *boolean_object(bool boolean);
+
+/* Convert Object list into json Array Object. */
+  Object *list_object(List *list);
+
+/* Convert HashMap into json Object. */
+  Object *map_object(HashMap *map);
+
+
+/* =========================== HashMap ================================ */ 
+
+/* Create new HashMap, initialized to 0. */
+  HashMap *new_hashmap(size_t cap);
+
+/* Check if a key exists in a HashMap. */
+  bool map_has_key(HashMap *map, const char *key);
+
+/* Get a value from a HashMap. */
+  Object *map_get(HashMap *map, const char *key);
+
+/* Put a value into a HashMap. */
+  void map_put(HashMap *map, const char *key, Object *value);
+
+/* Delete a record from a HashMap. */
+  void map_delete(HashMap *map, const char *key);
+
+/* ==================================================================== */
+
+
+
+/* ============================= List ================================= */ 
+
+/*
+ * Create new List of Objects.
+ * Objects hold the information about the type.
+ * 
+ * */
+  List *new_list(size_t cap);
+
+/* Append an item to a List. */
+  void list_append(List *list, Object *item);
+
+/* Add an item to a List in an index, crashes if index leaves a gap */
+  void list_add(List *list, Object *obj, size_t index);
+
+/* Get an item from a List, crashes if index is out of bound. */
+  Object list_get(List *list, size_t index);
+
+/* Remove an item from a List, ignores out of bound indices. */
+  void list_remove(List *list, size_t index);
+
+/* ==================================================================== */
+
+
+/* ==================================================================== */
+
+
+#ifdef JSON_IMPLEMENTATION
+
+/*
+ * Implementation
+ ====================================================================== */ 
+
 struct List {
   Object *data;
-  int cap;
-  int count;
+  size_t cap;
+  size_t count;
 };
 
 typedef struct {
   char *data;
-  int cap;
-  int count;
+  size_t cap;
+  size_t count;
 } String;
 
 typedef struct {
@@ -106,8 +152,8 @@ typedef struct {
 
 struct HashMap {
   KeyValue *data;
-  int cap;
-  int count;
+  size_t cap;
+  size_t count;
 };
 
 struct Object {
@@ -170,14 +216,14 @@ typedef enum {
 typedef struct {
   TokenType type;
   char *start;
-  int length;
-  int line, col;
-} Token;
+  size_t length;
+  size_t line, col;
+} Token; 
 
 typedef struct {
   Token *data;
-  int cap;
-  int count;
+  size_t cap;
+  size_t count;
 } Tokens;
 
 typedef struct {
@@ -186,7 +232,7 @@ typedef struct {
   char *current;
   Tokens tokens;
   Token *current_token;
-  int line, col;
+  size_t line, col;
   bool had_error;
 } Json;
 
@@ -196,7 +242,7 @@ Object *new_object(ObjectType type){
   return obj;
 }
 
-List *new_list(int cap){
+List *new_list(size_t cap){
   List *list = malloc(sizeof(List));
   list->data = malloc(sizeof(Object) * cap);
   list->cap = cap;
@@ -326,7 +372,7 @@ void init_tokens(Tokens *tokens){
   tokens->count = 0;
 }
 
-String *new_string(int cap) {
+String *new_string(size_t cap) {
   String *str = malloc(sizeof(String));
   str->data = malloc(sizeof(char) * cap);
   str->cap = cap;
@@ -342,7 +388,7 @@ void free_string(String **str){
 }
 
 bool strings_equal(String *str1, String *str2) {
-  int i = 0;
+  size_t i = 0;
   for(; i < str1->count; i++) {
     if(str1->data[i] != str2->data[i]) return false;
   }
@@ -374,7 +420,7 @@ String *to_nstring(char *src, size_t len){
 void tokens_append(Tokens *tokens, Token item){
   if(tokens->count < 0) tokens->count = 0;
   if(tokens->count >= tokens->cap){
-    int new_cap = tokens->cap < 1 ? 8 : tokens->cap * 2;
+    size_t new_cap = tokens->cap < 1 ? 8 : tokens->cap * 2;
     void *temp = realloc(tokens->data, sizeof(Token) * new_cap);
     if(!temp){
       fprintf(stderr, "Coudn't reallocate enough memory.\n");
@@ -386,7 +432,7 @@ void tokens_append(Tokens *tokens, Token item){
   tokens->data[tokens->count++] = item;
 }
 
-Token *make_string_token(char *start, int len, int line, int col){
+Token *make_string_token(char *start, size_t len, size_t line, size_t col){
   Token *token = malloc(sizeof(Token));
   token->type = TOKEN_STRING;
   token->start = to_nstring(start, len)->data;
@@ -395,7 +441,7 @@ Token *make_string_token(char *start, int len, int line, int col){
   token->col = col;
 }
 
-Token make_token(Json *json, TokenType type, int len){
+Token make_token(Json *json, TokenType type, size_t len){
   Token token = {
     .type = type,
     .start = json->start,
@@ -499,9 +545,9 @@ bool match(Json *json, char c){
   return false;
 }
 
-char *escape_string(char *str, int len){
+char *escape_string(char *str, size_t len){
   String *out = new_string(len);
-  for(int i = 0; i < len; i++){
+  for(size_t i = 0; i < len; i++){
     char curr = str[i];
     switch(curr){
       case '"':
@@ -526,10 +572,10 @@ char *escape_string(char *str, int len){
   return out->data;
 }
 
-char *resolve_json_string(Json *json, char *str, int len, int *out_len){
+char *resolve_json_string(Json *json, char *str, size_t len, size_t *out_len){
   char *result = malloc(sizeof(char) * len + 1);
-  int result_index = 0;
-  for(int i = 0; i < len; i++){
+  size_t result_index = 0;
+  for(size_t i = 0; i < len; i++){
     char curr = str[i];
     char next = i < len - 1 ? str[i + 1] : '\0';
     if(curr == '\\'){
@@ -620,8 +666,8 @@ void consume(Json *json, char c, const char *err){
 }
 
 bool consume_word(Json *json, const char *word, const char *err){
-  int len = strlen(word);
-  for(int i = 0; i < len; i++){
+  size_t len = strlen(word);
+  for(size_t i = 0; i < len; i++){
     if(json->current[i] != word[i]){
       error(json, err);
       return false;
@@ -656,7 +702,7 @@ Token *string(Json *json){
   } 
   consume(json, '"', "Unterminated string.");
 
-  int len = 0; ;
+  size_t len = 0; ;
   char *result = resolve_json_string(
     json, json->start, json->current - json->start -1, &len
   );
@@ -694,13 +740,13 @@ bool number(Json *json, Token *token){
     }
   }
   advance(json);
-  int len = json->current - json->start;
+  size_t len = json->current - json->start;
   *token = make_token(json, TOKEN_NUMBER, len);
   return true;
 }
 
 void scan_tokens(Json *json){
-  void emit_token(TokenType type, int len){
+  void emit_token(TokenType type, size_t len){
     tokens_append(&json->tokens, make_token(json, type, len));
     json->start = json->current;
   }
@@ -801,7 +847,7 @@ Token *current(Json *json){
 
 uint32_t hash(String *str){
   uint32_t result = 0;
-  for(int i = 0; i < str->count; i++) {
+  for(size_t i = 0; i < str->count; i++) {
     result = result * 33 + (uint8_t)str->data[i];
   }
   return result;
@@ -811,7 +857,7 @@ uint32_t hashmap_put(HashMap **map, String *key, Object *obj) {
   if((*map)->count > 0.7 * (*map)->cap){
     HashMap *new_map = new_hashmap((*map)->cap * 2);
 
-    for(int i = 0; i < (*map)->cap; i++){
+    for(size_t i = 0; i < (*map)->cap; i++){
       if((*map)->data[i].is_occupied) {
         hashmap_put(&new_map, (*map)->data[i].key, (*map)->data[i].value);
       }
@@ -821,8 +867,7 @@ uint32_t hashmap_put(HashMap **map, String *key, Object *obj) {
   }
   
   uint32_t h = hash(key) % (*map)->cap;
-  int i = 0;
-  for(; (*map)->data[h].is_occupied && !strings_equal((*map)->data[h].key, key); i++){
+  for(; (*map)->data[h].is_occupied && !strings_equal((*map)->data[h].key, key);){
     h = (h + 1) % (*map)->cap;
   }
   if(!(*map)->data[h].is_occupied) (*map)->count++;
@@ -834,8 +879,7 @@ uint32_t hashmap_put(HashMap **map, String *key, Object *obj) {
 
 void hashmap_delete(HashMap *map, String *key) {
   uint32_t h = hash(key) % map->cap;
-  int i = 0;
-  for(; map->data[h].is_occupied && !strings_equal(map->data[h].key, key); i++){
+  for(; map->data[h].is_occupied && !strings_equal(map->data[h].key, key);){
     h = (h + 1) % map->cap;
   }
   if(map->data[h].is_occupied){
@@ -846,8 +890,7 @@ void hashmap_delete(HashMap *map, String *key) {
 Object *hashmap_get(HashMap *map, String *key) {
   if(!map) return NULL;
   uint32_t h = hash(key) % map->cap;
-  int i = 0;
-  for(; map->data[h].is_occupied && !strings_equal(map->data[h].key, key); i++){
+  for(; map->data[h].is_occupied && !strings_equal(map->data[h].key, key);){
     h = (h + 1) % map->cap;
   }
   if(map->data[h].is_occupied) return map->data[h].value;
@@ -865,13 +908,15 @@ void assert_is_map(Object *obj){
   }
 }
 
+bool object_has_key(Object *obj, const char *key) {
+  assert_is_map(obj);
+  return map_has_key(obj->map, key);
+}
+
 bool map_has_key(HashMap *map, const char *key) {
   uint32_t h = hash(to_string(key)) % map->cap;
-  int i = 0;
-  for(; 
-    map->data[h].is_occupied && 
+  for(; map->data[h].is_occupied && 
     !strings_equal(map->data[h].key, to_string(key));
-    i++
   ){
     h = (h + 1) % map->cap;
   }
@@ -909,19 +954,49 @@ void list_append(List *list, Object *item) {
   da_append(list, *item);
 }
 
+void list_remove(List *list, size_t index) {
+  if(index < list->count){
+    memmove(
+      &list->data[index], &list->data[index + 1],
+      (list->count - index - 1) * sizeof(*list->data)
+    );
+    list->count--;
+  }
+}
+
+void list_add(List *list, Object *obj, size_t index) {
+  if(index >= list->count){
+    printf("Index out of bound.\n");
+    exit(1);
+  }
+  if(list->count >= list->cap) grow_da(list, 2);
+  memmove(
+    &list->data[index + 1], &list->data[index],
+    (list->count - index) * sizeof(*list->data)
+  );
+  list->data[index] = *obj;
+  list->count++;
+}
+
+Object list_get(List *list, size_t index) {
+  if(index >= list->count){
+    printf("Index out of bound.\n");
+    exit(1);
+  }
+  return list->data[index];
+}
+
 void advance_until(Json *json, TokenType type) {
   while(!is_last_token(json) && next(json, 1)->type != type)
     token_advance(json);
 }
 
 Object *json_object(Json *json){
-  static int count = 0;
 
   if(current(json) && current(json)->type == TOKEN_LEFT_BRACE){
     if(next(json, 1)->type == TOKEN_RIGHT_BRACE) return NULL;
     HashMap *map = new_hashmap(10);
     bool is_first_kv = true;
-    int i = 0;
     do {
       if(!is_first_kv) {
         if(check_token(json, TOKEN_STRING, 2)) token_advance(json);
@@ -1078,7 +1153,7 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
         pad++;
         string_add_text(str, "\n", 1);
         bool found_occupied = false;
-        for(int i = 0; i < map->cap; i++){
+        for(size_t i = 0; i < map->cap; i++){
           if(map->data[i].is_occupied){
             if(found_occupied ) string_add_text(str, ",\n", 2);
             KeyValue kv = map->data[i];
@@ -1103,7 +1178,7 @@ void sprint_object(Object *obj, String *str, int pad, Format *format){
       if(obj->list->count) {
         string_add_text(str, "\n", 1);
         pad++;
-        for(int i = 0; i < obj->list->count; i++){
+        for(size_t i = 0; i < obj->list->count; i++){
           Object o = obj->list->data[i];
           sprint_pad(str, pad, format);
           sprint_object(&o, str, pad, format);
@@ -1153,7 +1228,7 @@ Object *parse_json_file(const char *file_path){
 
 #ifdef DEBUG_TOKENS
 
-  for(int i = 0; i < json.tokens.count; i++){
+  for(size_t i = 0; i < json.tokens.count; i++){
     TokenType type = json.tokens.data[i].type;
     printf(
       "TOKEN \"%.*s\", type : %d\n", 
@@ -1165,7 +1240,7 @@ Object *parse_json_file(const char *file_path){
 
 #ifdef DEBUG_OBJECT
 
-  int length = 0;
+  size_t length = 0;
   char *out = object_to_string(obj, NULL, &length);
   printf("%s\n", out);
 
@@ -1174,7 +1249,7 @@ Object *parse_json_file(const char *file_path){
   return obj;
 }
 
-char *object_to_string(Object *obj, Format *format, int *length){
+char *object_to_string(Object *obj, Format *format, size_t *length){
   String *str = new_string(256);
   sprint_object(obj, str, 0, format);
   str->data[str->count] = 0;
@@ -1189,7 +1264,7 @@ bool write_json_object_file(Object *obj, const char *file_path, Format *format){
     return false;
   }
 
-  int length = 0;
+  size_t length = 0;
   char *data = object_to_string(obj, format, &length);
 
   size_t written = fwrite(data, sizeof(char), length, file);
