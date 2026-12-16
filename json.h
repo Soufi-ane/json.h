@@ -10,6 +10,7 @@
 typedef struct Object Object;
 typedef struct List List;
 typedef struct HashMap HashMap;
+typedef struct String String;
 
 typedef struct {
   bool spaces_for_tabs;
@@ -38,6 +39,17 @@ typedef enum {
   bool is_map(Object *obj);
   bool is_null(Object *obj);
   bool is_boolean(Object *obj);
+
+/*
+ * Cast Object to type. 
+ * Crashes if type doesn't match.
+ *
+ * */
+  char*    as_string(Object *obj);
+  double   as_number(Object *obj);
+  bool     as_boolean(Object *obj);
+  List*    as_list(Object *obj);
+  HashMap* as_map(Object *obj);
 
 /*
  * Object tree to json null terminated char array
@@ -103,8 +115,10 @@ typedef enum {
 /* Delete a record from a HashMap. */
   void map_delete(HashMap *map, const char *key);
 
-/* ==================================================================== */
+/* Free a HashMap. */
+  void free_map(HashMap **map);
 
+/* ==================================================================== */
 
 
 /* ============================= List ================================= */ 
@@ -128,8 +142,42 @@ typedef enum {
 /* Remove an item from a List, ignores out of bound indices. */
   void list_remove(List *list, size_t index);
 
+/* Free a List. */
+  void free_list(List **list);
+
 /* ==================================================================== */
 
+
+/* ============================ String ================================ */ 
+
+/* Create a new String. */
+  String *new_string(size_t cap);
+
+/* Create a String using a const char array. */
+  String *to_string(const char *src);
+
+/* Get null terminated char array from a String. */
+  char *to_chars(String *str);
+
+/* Create a String using a char array. */
+  String *to_nstring(char *src, size_t len);
+
+/* Append a char to a String. */
+  void string_append(String *str, char c);
+
+/* Append text to a String. */
+  void string_nappend(String *str, char *src, size_t len);
+
+/* Concatenate two Strings. */
+  String *string_concat(String *str1, String *str2);
+
+/* Check if two strings has the same value. */
+  bool strings_equal(String *str1, String *str2);
+
+/* Free a String. */
+  void free_string(String **str);
+
+/* ==================================================================== */
 
 /* ==================================================================== */
 
@@ -146,11 +194,11 @@ struct List {
   size_t count;
 };
 
-typedef struct {
+struct String {
   char *data;
   size_t cap;
   size_t count;
-} String;
+};
 
 typedef struct {
   String *key;
@@ -212,6 +260,48 @@ bool is_boolean(Object *obj){ return obj->type == OBJECT_BOOLEAN; }
 #include <math.h>
 #include <inttypes.h>
 
+char *as_string(Object *obj){
+  if(obj->type != OBJECT_STRING) {
+    printf("Not a string\n");
+    exit(1);
+  }
+  char *chars = obj->string->data;
+  chars[obj->string->count] = 0;
+  return chars;
+}
+
+double as_number(Object *obj){
+  if(obj->type != OBJECT_NUMBER) {
+    printf("Not a number\n");
+    exit(1);
+  }
+  return obj->number;
+}
+
+bool as_boolean(Object *obj){
+  if(obj->type != OBJECT_BOOLEAN) {
+    printf("Not a boolean\n");
+    exit(1);
+  }
+  return obj->boolean;
+}
+
+List *as_list(Object *obj){
+  if(obj->type != OBJECT_LIST) {
+    printf("Not a list\n");
+    exit(1);
+  }
+  return obj->list;
+}
+
+HashMap *as_map(Object *obj){
+  if(obj->type != OBJECT_MAP) {
+    printf("Not a map\n");
+    exit(1);
+  }
+  return obj->map;
+}
+
 typedef enum {
   TOKEN_KEYWORD,
   TOKEN_NUMBER,
@@ -232,7 +322,7 @@ typedef struct {
   TokenType type;
   char *start;
   size_t length;
-  size_t line, col;
+  int line, col;
 } Token; 
 
 typedef struct {
@@ -241,13 +331,51 @@ typedef struct {
   size_t count;
 } Tokens;
 
+typedef enum {
+  JSON_MAP,
+  JSON_LIST,
+  JSON_BASE
+} JsonState;
+
+typedef struct {
+  JsonState *data;
+  size_t cap;
+  size_t count;
+} JsonStack;
+
+JsonStack *new_json_stack(size_t cap){
+  JsonStack *stack = malloc(sizeof(*stack));
+  stack->data = malloc(cap * sizeof(*stack->data));
+  stack->cap = cap;
+  stack->count = 0;
+  return stack;
+}
+
+void stack_push(JsonStack *stack, JsonState state){
+  if(stack->count >= stack->cap) grow_da(stack, 2);
+  stack->data[stack->count++] = state;
+}
+
+JsonState stack_pop(JsonStack *stack){
+  if(stack->count < 1) return JSON_BASE;
+  stack->count--;
+  return stack->data[stack->count];
+}
+
+bool stack_check_top(JsonStack *stack, JsonState state){
+  if(stack->count < 1) return state == JSON_BASE;
+  return stack->data[stack->count - 1] == state;
+}
+
 typedef struct {
   const char *file_path;
+  char *content;
   char *start;
   char *current;
   Tokens tokens;
   Token *current_token;
-  size_t line, col;
+  int line, col;
+  JsonStack *stack;
   bool had_error;
 } Json;
 
@@ -297,11 +425,18 @@ HashMap *new_hashmap(size_t cap){
   return map;
 }
 
-void free_kb_map(HashMap **map){
+void free_map(HashMap **map){
   if(!map || !(*map)) return;
   free((*map)->data);
   free(*map);
   *map = NULL;
+}
+
+void free_list(List **list){
+  if(!list || !(*list)) return;
+  free((*list)->data);
+  free(*list);
+  *list = NULL;
 }
 
 Object *map_object(HashMap *map){
@@ -347,8 +482,57 @@ char *read_entire_file(const char *file_path){
   return buffer;
 }
 
+String *new_string(size_t cap) {
+  String *str = malloc(sizeof(String));
+  str->data = malloc(sizeof(char) * cap);
+  str->cap = cap;
+  str->count = 0;
+  return str;
+}
+
+
+void string_append(String *str, char c){
+  da_append(str, c);
+  str->data[str->count] = 0;
+}
+
+void string_nappend(String *str, char *src, size_t len){
+  string_add_text(str, src, len);
+  str->data[str->count] = 0;
+}
+
+String *string_concat(String *str1, String *str2){
+  String *result = new_string(str1->count + str2->count + 1);
+  string_nappend(result, str1->data, str1->count);
+  string_nappend(result, str2->data, str2->count);
+  result->data[result->count] = 0;
+  return result;
+}
+
+
+void free_string(String **str){
+  if(!str || !(*str)) return;
+  free((*str)->data);
+  free(*str);
+  *str = NULL;
+}
+
+String *get_line_from_text(char *src, int num_line){
+  String *line = new_string(10);
+  size_t i = 0, line_number = 1;
+  for(; src[i] != 0; i++){
+    if(line_number == num_line) break;
+    if(src[i] == '\n') line_number++;
+  }
+  size_t start = i;
+  for(; src[i] != 0 && src[i] != '\n'; i++);
+  string_add_text(line, &src[start], i - start);
+  return line;
+}
+
+
 bool is_at_end(Json *json){
-  return json->current[1] == 0;
+  return *json->current == 0;
 }
 
 char *peek(Json *json){
@@ -387,27 +571,17 @@ void init_tokens(Tokens *tokens){
   tokens->count = 0;
 }
 
-String *new_string(size_t cap) {
-  String *str = malloc(sizeof(String));
-  str->data = malloc(sizeof(char) * cap);
-  str->cap = cap;
-  str->count = 0;
-  return str;
-}
-
-void free_string(String **str){
-  if(!str || !(*str)) return;
-  free((*str)->data);
-  free(*str);
-  *str = NULL;
-}
-
 bool strings_equal(String *str1, String *str2) {
   size_t i = 0;
   for(; i < str1->count; i++) {
     if(str1->data[i] != str2->data[i]) return false;
   }
   return i == str2->count;
+}
+
+char *to_chars(String *str){
+  str->data[str->count] = 0;
+  return str->data;
 }
 
 String *to_string(const char *src){
@@ -452,7 +626,7 @@ void tokens_append(Tokens *tokens, Token item){
   tokens->data[tokens->count++] = item;
 }
 
-Token *make_string_token(char *start, size_t len, size_t line, size_t col){
+Token *make_string_token(char *start, size_t len, int line, int col){
   Token *token = malloc(sizeof(Token));
   token->type = TOKEN_STRING;
   token->start = to_nstring(start, len)->data;
@@ -472,18 +646,79 @@ Token make_token(Json *json, TokenType type, size_t len){
   return token;
 }
 
-void error(Json *json, const char *format, ...){
+int get_digit_count(int number){
+  int count = 1;
+  for(int i = number; i > 0; i /= 10) count++;
+  return count > 1 ? (count - 1) : count;
+}
+
+void error(Json *json, int line, int col, const char *format, ...){
+#define RED   "\x1b[31m"
+#define RESET "\x1b[0m"
+
   if(!json) return;
   va_list args;
   va_start(args, format);
   json->had_error = true;
-  fprintf(
-    stderr, "JSON Error :\n  %s:%d:%d: ",
-    json->file_path, json->line, json->col
-  );
-  vfprintf(stderr, format, args);
+  int num_digits = get_digit_count(line);
+  String *line_str = get_line_from_text(json->content, line);
+
   fprintf(stderr, "\n");
+  if(json->file_path) {
+    fprintf(stderr, " %s:%d", json->file_path, line);
+    if(col > 0) fprintf(stderr, ":%d:", col);
+  }
+  fprintf(stderr, " %sJson error: %s", RED, RESET);
+
+  vfprintf(stderr, format, args);
+
+  fprintf(stderr, "\n");
+  if(json->file_path) {
+    fprintf(stderr, "\n");
+    for(int i = 0; i < num_digits + 3; i++) fprintf(stderr, " ");
+    fprintf(stderr, "|\n");
+    fprintf(stderr, "  %d |", line);
+    fprintf(
+      stderr, "%.*s\n",
+      line_str->count, line_str->data, json->file_path, line, col
+    );
+    for(int i = 0; i < num_digits + 3; i++) fprintf(stderr, " ");
+    fprintf(stderr, "|");
+    if(col > 0) col--;
+    for(size_t i = 0; i < col; i++) fprintf(stderr, " ");
+    if(col > 0) fprintf(stderr, "%s^%s", RED, RESET);
+    fprintf(stderr, "\n");
+  }
+  fprintf(stderr, "\n");
+
   va_end(args);
+  exit(1);
+#undef RED
+#undef RESET
+}
+
+void begin_map(Json *json){
+  stack_push(json->stack, JSON_MAP);
+}
+
+void begin_list(Json *json){
+  stack_push(json->stack, JSON_LIST);
+}
+
+void end_map(Json *json){
+  stack_pop(json->stack);
+}
+
+void end_list(Json *json){
+  stack_pop(json->stack);
+}
+
+bool in_map(Json *json){
+  return stack_check_top(json->stack, JSON_MAP);
+}
+
+bool in_list(Json *json){
+  return stack_check_top(json->stack, JSON_LIST);
 }
 
 bool is_escape_code(char c){
@@ -629,7 +864,7 @@ char *resolve_json_string(Json *json, char *str, size_t len, size_t *out_len){
         case 'u' : {
           int consumed = 1;
           if(i >= len - 5){
-            error(json, "Invalid Unicode.");
+            error(json, 0, 0, "Invalid Unicode.");
             return NULL;
           }
           char *utf8;
@@ -642,7 +877,7 @@ char *resolve_json_string(Json *json, char *str, size_t len, size_t *out_len){
               i >= len - (consumed + 6) || 
               strncmp(&str[i + 6], "\\u", 2)
             ){
-              error(json, "Invalid Unicode.");
+              error(json,0, 0, "Invalid Unicode.");
               return NULL;
             }
             consumed += 6;
@@ -652,7 +887,7 @@ char *resolve_json_string(Json *json, char *str, size_t len, size_t *out_len){
             val = hex_str_to_uint32_t(hex, &count);
             uint32_t val2 = hex_str_to_uint32_t(&str[i + 8], &count);
             if(!is_surrogate(val2) || is_high_surrogate(val2)){
-              error(json, "Invalid Unicode.");
+              error(json,0, 0, "Invalid Unicode.");
               return NULL;
             }
             val2 -= 0xDC00;
@@ -681,7 +916,7 @@ char *resolve_json_string(Json *json, char *str, size_t len, size_t *out_len){
 
 void consume(Json *json, char c, const char *err){
   if(!match(json, c)){
-    error(json, err);
+    error(json,0, 0, err);
   }
 }
 
@@ -689,7 +924,7 @@ bool consume_word(Json *json, const char *word, const char *err){
   size_t len = strlen(word);
   for(size_t i = 0; i < len; i++){
     if(json->current[i] != word[i]){
-      error(json, err);
+      error(json,0, 0, err);
       return false;
     }
   }
@@ -707,13 +942,13 @@ Token *string(Json *json){
     if(curr == '\\' && prev != curr) {
       if(next == 'u'){
         if(!is_valid_hex(&json->current[2])){
-          error(json, "Invalid Unicode.");
+          error(json,0, 0, "Invalid Unicode.");
           return NULL;
         }
         else json->current += 5;
       }
       else if(!is_escape_code(next)){
-        error(json, "Unrecognized escpae sequence.");
+        error(json,0, 0, "Unrecognized escpae sequence.");
         return NULL;
       }
     }
@@ -746,12 +981,12 @@ bool number(Json *json, Token *token){
   if(json->current[1] == 'e' || json->current[1] == 'E'){
     advance(json);
     if(json->current[1] != '+' && json->current[1] != '-'){
-      error(json, "Expected exponent sign (+/-).");
+      error(json,0, 0, "Expected exponent sign (+/-).");
       return false;
     }
     advance(json);
     if(!is_digit(json->current[1])){
-      error(json, "Expected exponent.");
+      error(json,0, 0, "Expected exponent.");
       return false;
     }
     advance(json);
@@ -817,7 +1052,7 @@ void scan_tokens(Json *json){
         break;
       default : 
         emit_token(TOKEN_UNKNOWN, 0);
-        error(json, "Invalid json.");
+        error(json, json->line, json->col < 2 ? 1 : json->col - 1, "Invalid json.");
         return;
     }
     advance(json);
@@ -847,22 +1082,23 @@ Token *previous_token(Json *json){
   return NULL;
 }
 
+Token *current(Json *json){
+  return json->current_token;
+}
+
 bool consume_token(Json *json, TokenType type, const char *err){
   if(next(json, 1)->type == type){
     token_advance(json);
     return true;
   }
-  error(json, err);
+  Token *n = next(json, 1);
+  error(json, n->line, n->col, err);
   return false;
 }
 
 bool check_token(Json *json, TokenType type, int distance){
   Token * n = next(json, distance);
   return n && n->type == type;
-}
-
-Token *current(Json *json){
-  return json->current_token;
 }
 
 uint32_t hash(String *str){
@@ -882,7 +1118,7 @@ uint32_t hashmap_put(HashMap **map, String *key, Object *obj) {
         hashmap_put(&new_map, (*map)->data[i].key, (*map)->data[i].value);
       }
     }
-    free_kb_map(map);
+    free_map(map);
     (*map) = new_map;
   }
   
@@ -1018,40 +1254,44 @@ Object *json_object(Json *json){
         if(check_token(json, TOKEN_STRING, 2)) token_advance(json);
       } 
 
-      if(!consume_token(json, TOKEN_STRING, "Extra comma at end of Object")){
-        token_advance(json);
-        return NULL;
-      }
+      consume_token(json, TOKEN_STRING, "Extra comma at end of the Object");
 
       String *key = to_nstring(current(json)->start, current(json)->length);
 
-      if(!consume_token(json, TOKEN_COLON, "Expected colon ':'.")){
+      consume_token(json, TOKEN_COLON, "Expected colon ':'.");
+
+      Object *value = json_object(json);
+
+      Token *prev = previous_token(json);
+      if(!value){
+        error(json, prev->line, prev->col, "Expected value for \"%s\".", key->data);
         advance_until(json, TOKEN_RIGHT_BRACE);
         return NULL;
       }
 
-      Object *value = json_object(json);
-
-      uint32_t index = hashmap_put(&map, key, value);
+      hashmap_put(&map, key, value);
 
       if(check_token(json, TOKEN_RIGHT_BRACE, 1)) break;
 
       if(is_first_kv) is_first_kv = false;
 
-      if(current(json)->type == TOKEN_STRING && check_token(json, TOKEN_COLON, 1)){
-        error(json, "Expected value for \"%s\".", key->data);
-        advance_until(json, TOKEN_RIGHT_BRACE);
-        return NULL;
-      }
-
     }while(check_token(json, TOKEN_COMMA, 1));
     return map_object(map);
-
   }
 
   switch(next(json, 1)->type){
 
     case TOKEN_STRING :
+      if(!in_map(json) && !in_list(json)) {
+        if(next(json, 2)-> type != TOKEN_EOF){
+          error(
+            json, next(json, 1)->line, 0,
+            // json, next(json, 1)->line, next(json, 1)->col,
+            "Object members need to be wrapped in braces '{}'."
+          );
+          return NULL;
+        }
+      }
       token_advance(json);
       String *str = to_nstring(current(json)->start, current(json)->length);
       return string_to_object(str);
@@ -1072,42 +1312,77 @@ Object *json_object(Json *json){
 
     case TOKEN_LEFT_BRACE :
       token_advance(json);
+      begin_map(json);
       Object *obj = json_object(json);
+      if(json->had_error) return NULL;
       if(obj == NULL){ 
         obj = map_object(NULL);
       }
+      if(!in_map(json)) return NULL;
       if(!check_token(json, TOKEN_RIGHT_BRACE, 1)){
-
         if(check_token(json, TOKEN_STRING, 1)){
-          error(json, "Expected comma between object members.");
+          error(
+            json, current(json)->line, current(json)->col,
+            "Expected comma between object members."
+          );
         }else {
-          // if(previous_token(json))
-          error(json, "Expected closing brace '}'.");
+          Token *curr = current(json);
+          error(json, curr->line, curr->col, "Expected closing brace '}'.");
         }
         token_advance(json);
         return NULL;
       }
       token_advance(json);
+      end_map(json);
       return obj;
 
     case TOKEN_RIGHT_BRACKET : break;
 
+    case TOKEN_RIGHT_BRACE : 
+      if(!in_map(json)) 
+        error(json, next(json, 1)->line, next(json, 1)->col, "Extra closing brace '}'.");
+      break;
+
     case TOKEN_LEFT_BRACKET :
       token_advance(json);
+      begin_list(json);
       List *list = new_list(2);
       bool is_first_item = true;
-      do{
-        if(!is_first_item) token_advance(json);
+      do {
+        if(!is_first_item && !check_token(json, TOKEN_RIGHT_BRACKET, 2)){
+          token_advance(json);
+        }
 
         Object *item = json_object(json);
+        if(json->had_error)  {
+          end_list(json);
+          return NULL;
+        }
         if(!item) break;
         da_append(list, *item);
         if(is_first_item) is_first_item = false;
       } while(check_token(json, TOKEN_COMMA, 1));
-      if(!consume_token(json, TOKEN_RIGHT_BRACKET, "Expected closing bracket ']'.")){
-        token_advance(json);
-        return NULL;
+
+      if(!in_list(json)) return NULL;
+
+      Token *next_t = next(json, 1);
+      if(next_t->type != TOKEN_RIGHT_BRACKET){
+        if(next_t->type == TOKEN_COMMA){
+          if(current(json)->type == TOKEN_LEFT_BRACKET) {
+            error(json, next_t->line, next_t->col, "Comma at beginning of the list.");
+          }else {
+            if(next(json, 2)->type == TOKEN_RIGHT_BRACKET) {
+              error(json, next_t->line, next_t->col, "Extra comma at end of the list.");
+            }
+            error(json, next_t->line, next_t->col, "More than one comma between 2 items.");
+          }
+        }else if(next(json, 2)->type == TOKEN_RIGHT_BRACKET) {
+          error(json, current(json)->line, current(json)->col, "Expected comma ','.");
+        }
       }
+
+      consume_token(json, TOKEN_RIGHT_BRACKET, "Expected closing bracket ']'.");
+      end_list(json);
       return list_object(list);
       break;
 
@@ -1133,6 +1408,31 @@ void sprint_pad(String *str, int pad, Format *format){
       string_add_text(str, "\t", 1);
     }
   }
+}
+
+void free_object(Object **object){
+  if(!*object) return;
+
+  Object *obj = *object;
+
+  switch(obj->type) {
+    case OBJECT_STRING : 
+      free_string(&obj->string);
+      break;
+
+    case OBJECT_MAP : 
+      free_map(&obj->map);
+      break;
+
+    case OBJECT_LIST :
+      free_list(&obj->list);
+      break;
+
+    default : break;
+  }
+
+  free(*object);
+  *object = NULL;
 }
 
 void sprint_object(Object *obj, String *str, int pad, Format *format){
@@ -1220,47 +1520,66 @@ void print_object(Object *obj, Format *format) {
   printf("%s\n", str->data);
 }
 
-Object *parse_json_file(const char *file_path){
-  char *src = read_entire_file(file_path);
+Object *parse_json(char *src) {
   if(!src) exit(1);
 
   Json json = {
-    .file_path = file_path,
+    .file_path = NULL,
+    .content = src,
     .start = src,
     .current = src,
     .tokens = {0},
     .current_token = NULL,
-    .line = 1, .col = 1,
+    .line = 1, .col = 1, 
+    .stack = new_json_stack(2),
     .had_error = false
   };
 
   init_tokens(&json.tokens);
   scan_tokens(&json);
-  if(json.had_error) exit(1);
+
+  if(json.tokens.count < 2){
+    error(&json, 1, 1, "Empty json");
+  }
 
   Object *obj = json_object(&json);
 
-  if(json.had_error) exit(1);
-
-#ifdef DEBUG_TOKENS
-
-  for(size_t i = 0; i < json.tokens.count; i++){
-    TokenType type = json.tokens.data[i].type;
-    printf(
-      "TOKEN \"%.*s\", type : %d\n", 
-      json.tokens.data[i].length, json.tokens.data[i].start, type
-    );
+  if(!is_last_token(&json)) {
+    error(&json, next(&json, 1)->line, 0, "Invalid end of json.");
   }
 
-#endif /* DEBUG_TOKENS */
+  return obj;
+}
 
-#ifdef DEBUG_OBJECT
+Object *parse_json_file(const char *file_path){
+  char *src = read_entire_file(file_path);
 
-  size_t length = 0;
-  char *out = object_to_string(obj, NULL, &length);
-  printf("%s\n", out);
+  if(!src) exit(1);
 
-#endif /* DEBUG_OBJECT */
+  Json json = {
+    .file_path = file_path,
+    .content = src,
+    .start = src,
+    .current = src,
+    .tokens = {0},
+    .current_token = NULL,
+    .line = 1, .col = 1, 
+    .stack = new_json_stack(2),
+    .had_error = false
+  };
+
+  init_tokens(&json.tokens);
+  scan_tokens(&json);
+
+  if(json.tokens.count < 2){
+    error(&json, 1, 1, "Empty json");
+  }
+
+  Object *obj = json_object(&json);
+
+  if(!is_last_token(&json)) {
+    error(&json, next(&json, 1)->line, 0, "Invalid end of json.");
+  }
 
   return obj;
 }
